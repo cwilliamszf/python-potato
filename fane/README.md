@@ -111,12 +111,16 @@ the same for one hero.
   3/cleric 2 can surge, guard, heal and bless. A job's level decides which of its powers the
   hero knows; the character level sets how strong they are, so a fighter 5/wizard 1's magic
   missile fires as many darts as a level-6 wizard's.
-- **The current job.** One job is active at a time. It sets armor class, weapon, the ability
-  used to fight, and how often foes target the hero. `job <hero> <class>` switches to any
-  trained job outside a fight; nothing learned is lost.
+- **The current job.** One job is active at a time: the one the hero is training. It sets
+  armor class, weapon, the ability used to fight, how often foes target the hero, and which
+  class gear they may wear. `job <hero> <class>` switches to any trained job outside a fight;
+  nothing learned is lost.
 - **What adds up.** Hit points come from the hit die of the class that took each level. Attack
   bonus and power points add up across jobs. A save is good if any trained job has it as good.
-- **Gear.** A hero can use gear made for any job they have trained.
+- **Gear.** Class gear works only for the current job, so a fighter 3/wizard 1 training as a
+  fighter can wear Flametongue but not the Wand of the Ember. Switching jobs puts gear made
+  for the old job back in the pack; gear usable by anyone stays on. `equip best` then hands
+  out whatever fits the new jobs.
 
 Taking an early level in a second job delays the first job's level-5 and level-6 powers. With
 the built-in AI, a company whose fighter, rogue and wizard each take two early levels in a
@@ -150,7 +154,8 @@ word, mend and wholeness of body) also work outside fights.
 
 ## Equipment and loot
 
-Each hero has three slots: weapon, armor and trinket. A hero starts with plain class gear,
+Each hero has three slots: weapon, armor and trinket. Class gear fits only a hero whose
+current job is that class. A hero starts with plain class gear,
 which the AC and weapon in the class table assume. There are 84 unique items in three tiers.
 Every class has its own weapon and armor at each tier and its own trinket at tiers 2 and 3,
 and four trinkets can be used by anyone. Some examples:
@@ -219,8 +224,8 @@ blood test
 
 80 tests cover:
 - creation: rolling, rerolls, point buy and the standard array, racial bonuses and `quick`;
-- jobs: banking and assigning levels, mixed powers, job changes, mastery, gear by trained
-  job, and a multiclass company playing the whole route;
+- jobs: banking and assigning levels, mixed powers, job changes, mastery, gear that follows
+  the current job, and a multiclass company playing the whole route;
 - combat: the initiative loop, downed and slain heroes, every class's powers and when they
   unlock, racial traits, foe saves and status effects;
 - the world: traps, the locked marsh track and nave seal, the chapel, resting and victory;

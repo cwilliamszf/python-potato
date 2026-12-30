@@ -39,7 +39,7 @@ pub fn Game.gain_level(mut g: Game, h: u64, c: Class) {
         if p.level == lv && !knew.contains(p.name) { g.say("    New: ${p.name}. ${p.text}") }
     }
     if fresh && c != x.class {
-        g.say("    ${x.name} still fights as a ${class_name(x.class)}. Type job ${std.text.ascii_lower_str(x.name)} ${class_name(c)} to fight as a ${class_name(c)}.")
+        g.say("    ${x.name} still trains as a ${class_name(x.class)}. Type job ${std.text.ascii_lower_str(x.name)} ${class_name(c)} to switch; class gear follows the job.")
     }
 }
 
@@ -101,15 +101,16 @@ priv fn class_list() -> str {
     std.text.join(names, ", ")
 }
 
-/// `job <hero> <class>`: fight as another trained class. Armor, weapon, attack ability and
-/// how foes see the hero follow the job; every power learned stays.
+/// `job <hero> <class>`: train and fight as another class the hero has levels in. Armor class,
+/// weapon, attack ability, how foes see the hero, and which class gear they may wear follow
+/// the job; every power learned stays.
 pub fn Game.job_command(mut g: Game, words: Vec<str>) {
     if words.len() < 3 {
         g.say("Type job <hero> <class>. Each hero can fight as any class they have trained:")
         for x in g.heroes {
             let others: Vec<str> = []
             for c in x.classes() { others.push(class_name(c)) }
-            g.say("  ${x.name}: ${std.text.join(others, ", ")} (now ${class_name(x.class)})")
+            g.say("  ${x.name}: ${std.text.join(others, ", ")} (training as ${class_name(x.class)})")
         }
         return
     }
@@ -127,11 +128,15 @@ pub fn Game.job_command(mut g: Game, words: Vec<str>) {
         return
     }
     if x.class == c {
-        g.say("${x.name} already fights as a ${class_name(c)}.")
+        g.say("${x.name} already trains as a ${class_name(c)}.")
         return
     }
     let ac_before = g.hero_ac(h)
     g.heroes[h].class = c
+    let removed = g.strip_unfit(h)
     g.refit(h)
-    g.say("${x.name} now fights as a ${class_name(c)} (${weapon_name(c)}): AC $ac_before -> ${g.hero_ac(h)}, attack ${signed(g.to_hit(h))}.")
+    g.say("${x.name} now trains as a ${class_name(c)} (${weapon_name(c)}): AC $ac_before -> ${g.hero_ac(h)}, attack ${signed(g.to_hit(h))}.")
+    if !removed.is_empty() {
+        g.say("    ${x.name} packs away the ${std.text.join(removed, ", the ")}; that gear is for a ${class_name(x.class)}. (equip best hands out what fits)")
+    }
 }

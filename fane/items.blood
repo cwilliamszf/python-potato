@@ -212,9 +212,29 @@ pub fn item_score(it: Item, c: Class) -> i64 {
     s
 }
 
-/// A hero can use gear made for any job they have trained.
+/// Class gear works only for the job a hero is training now; gear for anyone always works.
 pub fn Hero.can_use(h: Hero, it: Item) -> bool {
-    if it.class is .Some(k) { h.lv(k) > 0 } else { true }
+    if it.class is .Some(k) { k == h.class } else { true }
+}
+
+/// Return to the pack whatever no longer suits the hero's current job. Gives the names removed.
+pub fn Game.strip_unfit(mut g: Game, h: u64) -> Vec<str> {
+    let removed: Vec<str> = []
+    for slot in [Slot.Weapon, Slot.Armor, Slot.Trinket] {
+        if g.heroes[h].worn(slot) is .Some(i) {
+            if !g.heroes[h].can_use(g.items[i]) {
+                match slot {
+                    .Weapon => g.heroes[h].weapon = .None
+                    .Armor => g.heroes[h].armor = .None
+                    .Trinket => g.heroes[h].trinket = .None
+                }
+                g.pack.push(i)
+                removed.push(g.items[i].name.clone())
+            }
+        }
+    }
+    if !removed.is_empty() { g.refit(h) }
+    removed
 }
 
 pub fn Hero.weapon_die(h: Hero) -> i64 {
@@ -405,7 +425,7 @@ pub fn Game.equip(mut g: Game, words: Vec<str>) {
         return
     }
     if !g.heroes[h].can_use(it) {
-        g.say("The ${it.name} is made for a ${item_who(it)}, and ${g.heroes[h].name} has never trained as one.")
+        g.say("The ${it.name} is made for a ${item_who(it)}, and ${g.heroes[h].name} is training as a ${class_name(g.heroes[h].class)}. (job ${std.text.ascii_lower_str(g.heroes[h].name)} ${item_who(it)} first)")
         return
     }
     g.wear(h, k)
