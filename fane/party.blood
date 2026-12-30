@@ -30,6 +30,12 @@ pub struct Hero {
     defending: bool = false
     /// The fighter's last stand has been spent since the last rest.
     last_stand: bool = false
+    /// Catalog indices of what the hero wears; `.None` means starting gear.
+    weapon: Option<u64> = .None
+    armor: Option<u64> = .None
+    trinket: Option<u64> = .None
+    /// Totals of the worn items' bonuses, kept current by `Game.refit`.
+    gear: Gear = Gear {}
 }
 
 /// One step of a class's progression. A `cost` of -1 marks a passive.
@@ -202,7 +208,7 @@ pub fn Hero.max_uses(h: Hero) -> i64 {
         .Cleric => 2 + h.level
         .Rogue => 2 + h.level / 2
         .Wizard => 3 + h.level
-    }
+    } + h.gear.power
 }
 
 /// Armor class before party gear and stances.
@@ -219,7 +225,7 @@ pub fn Hero.base_ac(h: Hero) -> i64 {
         .Rogue => 4
         .Wizard => 4
     }
-    let ac = base + std.num.min(modifier(h.dx), cap)
+    let ac = base + std.num.min(modifier(h.dx), cap) + h.gear.ac
     if h.has("uncanny dodge") { ac += 2 }
     if h.has("arcane ward") { ac += 2 }
     if h.defending { ac += 4 }
@@ -238,28 +244,28 @@ priv fn poor_save(level: i64) -> i64 {
 pub fn Hero.reflex(h: Hero) -> i64 {
     let base = if h.class == .Rogue { good_save(h.level) } else { poor_save(h.level) }
     let sense: i64 = if h.has("trap sense") { 1 } else { 0 }
-    base + modifier(h.dx) + sense
+    base + modifier(h.dx) + sense + h.gear.save
 }
 
 pub fn Hero.fortitude(h: Hero) -> i64 {
     let good = h.class == .Fighter || h.class == .Cleric
     let base = if good { good_save(h.level) } else { poor_save(h.level) }
-    base + modifier(h.cn)
+    base + modifier(h.cn) + h.gear.save
 }
 
 pub fn Hero.will(h: Hero) -> i64 {
     let good = h.class == .Cleric || h.class == .Wizard
     let base = if good { good_save(h.level) } else { poor_save(h.level) }
-    base + modifier(h.wi)
+    base + modifier(h.wi) + h.gear.save
 }
 
 pub fn Hero.sneak_dice(h: Hero) -> i64 {
-    let n = (h.level + 1) / 2
+    let n = (h.level + 1) / 2 + h.gear.sneak
     if h.has("deadly precision") { n + 2 } else { n }
 }
 
 pub fn Hero.missile_bolts(h: Hero) -> i64 {
-    2 + (h.level - 1) / 2
+    2 + (h.level - 1) / 2 + h.gear.bolts
 }
 
 /// Roll 4d6-drop-lowest six times and put the best scores where the class needs them.

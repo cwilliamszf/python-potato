@@ -42,9 +42,10 @@ pub struct Game {
     potions: i64 = 0
     sigils: i64 = 0
     letter: bool = false
-    /// Party-wide gear bonuses from loot.
-    armor: i64 = 0
-    blade: i64 = 0
+    /// The item catalog, which items have turned up, and the party's unequipped gear.
+    items: Vec<Item>
+    found: Vec<bool>
+    pack: Vec<u64>
     /// A fight is under way and `order`/`turn` are live.
     fighting: bool = false
     turn: u64 = 0
@@ -63,6 +64,17 @@ pub const DEFAULT_NAMES: [str; 4] = ["Bran", "Ilsa", "Wren", "Corvo"]
 
 priv fn signed(n: i64) -> str {
     if n >= 0 { "+$n" } else { "$n" }
+}
+
+/// "the brigand", but plain "Corwin Halt" for a named foe.
+pub fn the(name: str) -> str {
+    let c = name.byte(0)
+    if c >= 'A' && c <= 'Z' { name.clone() } else { "the $name" }
+}
+
+pub fn the_cap(name: str) -> str {
+    let c = name.byte(0)
+    if c >= 'A' && c <= 'Z' { name.clone() } else { "The $name" }
 }
 
 priv fn plural(n: i64) -> str {
@@ -98,6 +110,10 @@ Exploring:
   take (get)                pick up what lies here
   buy potion [count]        in the chapel, 25 gold each
   raise <hero>              in the chapel, return a slain hero (50 gold per level)
+  pack (gear)               what everyone wears and what the pack holds
+  equip <n> [hero]          wear pack item n (default: whoever it helps most)
+  equip best                hand every pack item to whoever it helps most
+  sell <n>                  sell pack item n in Thornwick for half its worth
   heal [hero], prayer, revive <hero>   a cleric's powers work outside fights too
   drink [hero]              give a healing potion to a hero (default: most hurt)
   rest                      recover; safe only in Thornwick
@@ -115,7 +131,9 @@ help, quit
 """
 
 pub fn Game.new(seed: u64) -> Game {
-    let g = Game { rng: Rng.seeded(seed), heroes: [], rooms: make_rooms(), foes: make_foes(), picks: [], order: [] }
+    let items = catalog()
+    let found: Vec<bool> = Vec.filled(items.len(), false)
+    let g = Game { rng: Rng.seeded(seed), heroes: [], rooms: make_rooms(), foes: make_foes(), picks: [], order: [], items, found, pack: [] }
     g.say(TITLE)
     g.say("Assemble a company of four. Choose their callings, for example \"fighter cleric rogue wizard\"")
     g.say("or \"1 1 2 4\":  1) fighter  2) cleric  3) rogue  4) wizard.")
@@ -209,11 +227,11 @@ pub fn Game.name_party(mut g: Game, line: str) {
 // ---------------------------------------------------------------- derived numbers
 
 pub fn Game.hero_ac(g: Game, h: u64) -> i64 {
-    g.heroes[h].base_ac() + g.armor
+    g.heroes[h].base_ac()
 }
 
 pub fn Game.to_hit(g: Game, h: u64) -> i64 {
-    let b = g.heroes[h].base_attack() + g.heroes[h].attack_mod() + g.blade
+    let b = g.heroes[h].base_attack() + g.heroes[h].attack_mod() + g.heroes[h].gear.hit
     if g.blessed { b += 1 }
     if g.heroes[h].has("weapon mastery") { b += 1 }
     b
@@ -270,7 +288,7 @@ pub fn Game.sheet(mut g: Game) {
         let line = g.hero_line(h)
         g.say(line)
         let x = g.heroes[h].clone()
-        g.say("     STR ${x.st} DEX ${x.dx} CON ${x.cn} INT ${x.it} WIS ${x.wi} CHA ${x.ch}   Fort ${signed(x.fortitude())} Ref ${signed(x.reflex())} Will ${signed(x.will())}   ${weapon_name(x.class)} 1d${weapon_die(x.class)}")
+        g.say("     STR ${x.st} DEX ${x.dx} CON ${x.cn} INT ${x.it} WIS ${x.wi} CHA ${x.ch}   Fort ${signed(x.fortitude())} Ref ${signed(x.reflex())} Will ${signed(x.will())}   ${g.weapon_label(h)}")
         let known: Vec<str> = []
         for p in perks(x.class) {
             if x.level >= p.level { known.push(p.name.clone()) }
@@ -278,8 +296,7 @@ pub fn Game.sheet(mut g: Game) {
         g.say("     knows: ${std.text.join(known, ", ")}")
     }
     let gear: Vec<str> = []
-    if g.armor > 0 { gear.push("studded jerkins (+${g.armor} AC)") }
-    if g.blade > 0 { gear.push("cult-steel edges (+${g.blade} attack)") }
+    if !g.pack.is_empty() { gear.push("${g.pack.len()} item${plural(g.pack.len().to_i64())} in the pack") }
     if g.letter { gear.push("the sealed letter") }
     let extra = if gear.is_empty() { "" } else { "   ${std.text.join(gear, ", ")}" }
     g.say("Party: ${g.gold} gold, ${g.potions} potion${plural(g.potions)}, ${g.sigils}/4 sigil-stones$extra")
@@ -299,8 +316,7 @@ pub fn loot_text(l: Loot) -> str {
     match l {
         .Nothing => ""
         .Letter => "a letter sealed with a quartered crown"
-        .Armor => "a brigand cache of iron-studded jerkins, half sunk in the mud"
-        .Blade => "a rack of blue cult-steel blades by the altar rail"
+        .Cache(_) => "a strongbox, half sunk and padlocked"
         .Sigil(n) => match n {
             0 => "the red Ember sigil-stone"
             1 => "the blue Tide sigil-stone"
@@ -415,6 +431,7 @@ pub fn Game.command(mut g: Game, input: str) {
         "look" | "l" => { g.look(); g.reprompt(); return }
         "party" | "stats" | "status" | "sheet" | "i" | "inv" | "inventory" => { g.sheet(); g.reprompt(); return }
         "powers" | "abilities" | "progression" => { g.powers(); g.reprompt(); return }
+        "pack" | "gear" | "items" | "equipment" => { g.show_pack(); g.reprompt(); return }
         "quit" | "exit" => {
             g.say("Your company turns its back on the hills. Thornwick will have to find other heroes.")
             g.phase = .Quit
@@ -459,6 +476,8 @@ pub fn Game.explore_command(mut g: Game, verb: str, arg: str, words: Vec<str>) {
         "take" | "get" | "loot" | "grab" => g.take()
         "buy" => g.buy(words)
         "raise" => g.raise(arg)
+        "equip" | "wear" | "wield" => g.equip(words)
+        "sell" => g.sell(words)
         "rest" | "sleep" | "camp" => g.rest()
         _ => g.say("You can't do that here. (type help)")
     }
@@ -492,7 +511,10 @@ pub fn Game.combat_command(mut g: Game, h: u64, verb: str, arg: str) {
             } else if is_dir(dir_word(verb)) || verb == "go" {
                 g.say("Your foes block the way. Fight, or flee the way you came.")
                 false
-            } else if verb == "take" || verb == "buy" || verb == "rest" || verb == "raise" {
+            } else if verb == "equip" || verb == "wear" || verb == "wield" {
+                g.say("There is no time to change gear in the middle of a fight.")
+                false
+            } else if verb == "take" || verb == "buy" || verb == "rest" || verb == "raise" || verb == "sell" {
                 g.say("Not with enemies at your throat.")
                 false
             } else {
@@ -610,7 +632,7 @@ pub fn Game.start_combat(mut g: Game, ambush: bool) {
     let inits: Vec<i64> = []
     let actors: Vec<Actor> = []
     for h in g.standing() {
-        let roll = g.rng.die(20) + modifier(g.heroes[h].dx) + (if ambush { -20 } else { 0 })
+        let roll = g.rng.die(20) + modifier(g.heroes[h].dx) + g.heroes[h].gear.init + (if ambush { -20 } else { 0 })
         actors.push(.Hero(h))
         inits.push(roll * 2 + 1)
     }
@@ -760,13 +782,13 @@ pub fn Game.foe_attack(mut g: Game, f: u64) {
     let name = g.foes[f].name.clone()
     let who = g.heroes[h].name.clone()
     if d == 1 || (d != 20 && total < ac) {
-        g.say("The $name attacks $who: ${d}${signed(atk)} = $total vs AC $ac. Miss.")
+        g.say("${the_cap(name)} attacks $who: ${d}${signed(atk)} = $total vs AC $ac. Miss.")
         return
     }
     let dice = if d == 20 { g.foes[f].dn * 2 } else { g.foes[f].dn }
     let dmg = std.num.max(g.rng.roll(dice, g.foes[f].dd) + g.foes[f].db, 1)
     let note = if d == 20 { " Critical hit!" } else { "" }
-    g.say("The $name attacks $who: ${d}${signed(atk)} = $total vs AC $ac. Hit!$note $dmg damage.")
+    g.say("${the_cap(name)} attacks $who: ${d}${signed(atk)} = $total vs AC $ac. Hit!$note $dmg damage.")
     g.hurt(h, dmg)
 }
 
@@ -865,11 +887,11 @@ pub fn Game.swing(mut g: Game, h: u64, t: u64, blow: Blow) {
     let sneaky = x.class == .Rogue && (blow == .Feint || blow == .Shadow || !g.foes[t].acted || g.foes[t].flanked)
     g.foes[t].flanked = true
     if d == 1 || (d != 20 && total < ac) {
-        g.say("${x.name} attacks the $name: ${d}${signed(bonus)} = $total vs AC $ac. Miss.")
+        g.say("${x.name} attacks ${the(name)}: ${d}${signed(bonus)} = $total vs AC $ac. Miss.")
         return
     }
-    let crit = d == 20 || blow == .Shadow
-    let dmg = g.rng.roll(if crit { 2 } else { 1 }, weapon_die(x.class)) + x.attack_mod() + g.blade
+    let crit = d == 20 || (d == 19 && x.gear.keen) || blow == .Shadow
+    let dmg = g.rng.roll(if crit { 2 } else { 1 }, x.weapon_die()) + x.attack_mod() + x.gear.dmg
     if g.blessed { dmg += 1 }
     if x.has("weapon mastery") { dmg += 2 }
     let notes = if crit { " Critical hit!" } else { "" }
@@ -878,12 +900,22 @@ pub fn Game.swing(mut g: Game, h: u64, t: u64, blow: Blow) {
         dmg += extra
         notes.push(" Sneak attack +$extra.")
     }
+    if x.gear.fire > 0 {
+        let burn = g.rng.roll(x.gear.fire, 6)
+        dmg += burn
+        notes.push(" Flames +$burn.")
+    }
+    if x.gear.holy > 0 && g.foes[t].undead {
+        let holy = g.rng.roll(x.gear.holy, 6)
+        dmg += holy
+        notes.push(" The undead flesh sizzles +$holy.")
+    }
     if blow == .Smite {
         let holy = g.rng.roll(3, 8)
         dmg += holy
         notes.push(" Holy fire +$holy.")
     }
-    g.say("${x.name} attacks the $name: ${d}${signed(bonus)} = $total vs AC $ac. Hit!$notes")
+    g.say("${x.name} attacks ${the(name)}: ${d}${signed(bonus)} = $total vs AC $ac. Hit!$notes")
     g.damage_foe(t, std.num.max(dmg, 1), .Some(h))
 }
 
@@ -891,16 +923,17 @@ pub fn Game.damage_foe(mut g: Game, t: u64, dmg: i64, by: Option<u64>) {
     g.foes[t].hp -= dmg
     let name = g.foes[t].name.clone()
     if g.foes[t].hp > 0 {
-        g.say("  The $name takes $dmg damage [${health_word(g.foes[t].hp, g.foes[t].max_hp)}].")
+        g.say("  ${the_cap(name)} takes $dmg damage [${health_word(g.foes[t].hp, g.foes[t].max_hp)}].")
         return
     }
     let xp = g.foes[t].xp
-    g.say("  The $name takes $dmg damage and falls! (+$xp XP each)")
+    g.say("  ${the_cap(name)} takes $dmg damage and falls! (+$xp XP each)")
     let gold = g.foes[t].gold
     if gold > 0 {
         g.gold += gold
         g.say("  You find $gold gold on the body.")
     }
+    g.drop_from(t)
     for h in 0..g.heroes.len() {
         if !g.heroes[h].dead {
             g.heroes[h].xp += xp
@@ -915,7 +948,7 @@ pub fn Game.damage_foe(mut g: Game, t: u64, dmg: i64, by: Option<u64>) {
         if g.heroes[h].has("cleave") && !g.cleaved && g.heroes[h].able() {
             if g.target("") is .Some(next) {
                 g.cleaved = true
-                g.say("  ${g.heroes[h].name} cleaves on into the ${g.foes[next].name}!")
+                g.say("  ${g.heroes[h].name} cleaves on into ${the(g.foes[next].name)}!")
                 g.swing(h, next, .Normal)
             }
         }
@@ -1018,7 +1051,7 @@ pub fn Game.power(mut g: Game, h: u64, name: str, arg: str) -> bool {
             }
             let bolts = x.missile_bolts()
             let per: i64 = if x.has("empowered spells") { 2 } else { 1 }
-            let dmg = g.rng.roll(bolts, 4) + bolts * per
+            let dmg = g.rng.roll(bolts, 4) + bolts * per + x.gear.spell
             g.say("${x.name} speaks a word of force. $bolts bolts of light streak out and cannot miss.")
             g.damage_foe(t, dmg, .None)
             true
@@ -1029,7 +1062,7 @@ pub fn Game.power(mut g: Game, h: u64, name: str, arg: str) -> bool {
                 g.say("There is nothing here to burn.")
                 return false
             }
-            let dmg = g.rng.roll(x.level, 6) + (if x.has("empowered spells") { x.level } else { 0 })
+            let dmg = g.rng.roll(x.level, 6) + (if x.has("empowered spells") { x.level } else { 0 }) + x.gear.spell
             g.say("${x.name} hurls a bead of fire that blooms into a roaring sphere! ($dmg fire)")
             for f in here {
                 if g.phase == .Playing { g.damage_foe(f, dmg, .None) }
@@ -1079,7 +1112,7 @@ pub fn Game.power(mut g: Game, h: u64, name: str, arg: str) -> bool {
 /// The cleric's healing powers, usable in or out of a fight.
 pub fn Game.support(mut g: Game, h: u64, name: str, arg: str) -> bool {
     let x = g.heroes[h].clone()
-    let grace: i64 = if x.has("healer's grace") { 3 } else { 0 }
+    let grace: i64 = (if x.has("healer's grace") { 3 } else { 0 }) + x.gear.mend
     match name {
         "heal" => {
             let .Some(t) = g.ally(arg, .None) else {
@@ -1326,15 +1359,14 @@ pub fn Game.take(mut g: Game) {
             g.say("   Thronesday rite. Tell no one in the village. -- S.\"")
             g.say("Now you know the way through the Blackmire.")
         }
-        .Armor => {
-            g.armor += 1
+        .Cache(tier) => {
             got = true
-            g.say("Everyone straps a studded jerkin over their gear. (+1 AC for the party)")
-        }
-        .Blade => {
-            g.blade += 1
-            got = true
-            g.say("The cult-steel takes a keener edge than your own. Every weapon in the company is now +${g.blade}.")
+            if g.roll_item(tier) is .Some(i) {
+                g.gain_item(i, "You force the strongbox. Inside:")
+            } else {
+                g.gold += 30 * tier
+                g.say("You force the strongbox and find ${30 * tier} gold.")
+            }
         }
         .Sigil(_) => {
             g.sigils += 1

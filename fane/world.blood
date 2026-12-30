@@ -14,8 +14,8 @@ pub enum Need {
 pub enum Loot {
     Nothing
     Letter
-    Armor
-    Blade
+    /// A chest holding one random item of this tier.
+    Cache(i64)
     Sigil(u64)
 }
 
@@ -62,6 +62,9 @@ pub struct Foe {
     acted: bool = false
     /// A hero struck at it this round, so a rogue can flank it.
     flanked: bool = false
+    /// Percent chance to drop an item when slain, and the tier of that item.
+    loot: i64 = 12
+    tier: i64 = 1
 }
 
 pub const GREEN: u64 = 0
@@ -88,12 +91,25 @@ priv fn locked(dir: str, to: u64, need: Need) -> Exit {
 }
 
 /// Difficulty dials applied to every foe: hit points in percent, and a flat bonus to attack and damage.
-pub const FOE_HP_PERCENT: i64 = 150
+pub const FOE_HP_PERCENT: i64 = 175
 pub const FOE_EDGE: i64 = 1
 
 pub fn foe(name: str, room: u64, hp: i64, ac: i64, atk: i64, dn: i64, dd: i64, db: i64, xp: i64, gold: i64) -> Foe {
     let tough = hp * FOE_HP_PERCENT / 100
-    Foe { name: name.clone(), room, hp: tough, max_hp: tough, ac, atk: atk + FOE_EDGE, dn, dd, db: db + FOE_EDGE, xp, gold }
+    Foe { name: name.clone(), room, hp: tough, max_hp: tough, ac, atk: atk + FOE_EDGE, dn, dd, db: db + FOE_EDGE, xp, gold, tier: room_tier(room) }
+}
+
+/// Item tier by region: the toll-keep, then the marsh and the fane's outer halls, then the chapels and below.
+pub fn room_tier(room: u64) -> i64 {
+    if room <= CELLAR { 1 } else if room <= NAVE { 2 } else { 3 }
+}
+
+/// Leaders always drop an item, of the given tier.
+priv fn leader(move f: Foe, tier: i64) -> Foe {
+    let l = f
+    l.loot = 100
+    l.tier = tier
+    l
 }
 
 pub fn make_rooms() -> Vec<Room> {
@@ -140,7 +156,7 @@ pub fn make_rooms() -> Vec<Room> {
         name: "The Blackmire"
         desc: "Duckboards sink beneath your boots. Pale lights drift between the reeds. To the north a hill rises out of the marsh, crowned by a squat building of four colored stones."
         exits: [ex("west", YARD), ex("north", GATE)]
-        loot: .Armor
+        loot: .Cache(2)
     })
     rooms.push(Room {
         name: "Gate of the Fane"
@@ -153,7 +169,7 @@ pub fn make_rooms() -> Vec<Room> {
         name: "The Nave of the Four Thrones"
         desc: "A pillared hall lit by braziers. Chapels open to the west, east and north. In the floor, a round seal of black iron bears four empty sockets, and below it a stair descends into darkness."
         exits: [ex("south", GATE), ex("west", EMBER), ex("east", TIDE), ex("north", GALE), locked("down", UNDERCROFT, .Sigils)]
-        loot: .Blade
+        loot: .Cache(2)
     })
     rooms.push(Room {
         name: "Chapel of the Ember Throne"
@@ -216,22 +232,24 @@ pub fn make_foes() -> Vec<Foe> {
     //                    name                            room        hp  ac atk dn dd db  xp gold
     add(mut f, 3, foe("starved wolf", ROAD, 9, 13, 2, 1, 6, 1, 15, 0))
     add(mut f, 4, foe("brigand", YARD, 8, 13, 2, 1, 6, 0, 15, 4))
-    f.push(foe("Corwin Halt, brigand captain", CELLAR, 32, 15, 5, 1, 8, 3, 80, 30))
+    f.push(leader(foe("Corwin Halt, brigand captain", CELLAR, 32, 15, 5, 1, 8, 3, 80, 30), 2))
     add(mut f, 2, foe("brigand", CELLAR, 8, 13, 2, 1, 6, 0, 15, 4))
     add(mut f, 2, foe("mire toad", MIRE, 16, 11, 3, 1, 8, 1, 30, 0))
     f.push(foe("marsh-light", MIRE, 10, 17, 4, 1, 6, 0, 40, 0))
     add(mut f, 3, foe("cult warden", GATE, 14, 14, 3, 1, 8, 1, 35, 8))
     add(mut f, 4, foe("acolyte of the Four", NAVE, 10, 12, 2, 1, 6, 0, 20, 6))
-    f.push(foe("temple guardian", NAVE, 26, 15, 4, 1, 10, 2, 60, 0))
+    f.push(leader(foe("temple guardian", NAVE, 26, 15, 4, 1, 10, 2, 60, 0), 2))
     add(mut f, 2, foe("cinder hound", EMBER, 18, 14, 4, 1, 8, 2, 50, 0))
-    f.push(foe("Ulda, priest of Ember", EMBER, 30, 14, 5, 1, 8, 3, 80, 20))
+    f.push(leader(foe("Ulda, priest of Ember", EMBER, 30, 14, 5, 1, 8, 3, 80, 20), 3))
     add(mut f, 3, undead(foe("drowned thrall", TIDE, 18, 11, 3, 1, 6, 2, 35, 0)))
-    f.push(foe("Morvane, priest of the Tide", TIDE, 30, 14, 5, 1, 8, 3, 80, 20))
+    f.push(leader(foe("Morvane, priest of the Tide", TIDE, 30, 14, 5, 1, 8, 3, 80, 20), 3))
     add(mut f, 2, foe("shrieking gale-wisp", GALE, 16, 16, 5, 1, 6, 1, 50, 0))
-    f.push(foe("Ithren, priest of the Gale", GALE, 30, 14, 5, 1, 8, 3, 80, 20))
-    add(mut f, 2, foe("stone-bound brute", STONE, 40, 15, 6, 1, 10, 3, 100, 0))
+    f.push(leader(foe("Ithren, priest of the Gale", GALE, 30, 14, 5, 1, 8, 3, 80, 20), 3))
+    add(mut f, 2, leader(foe("stone-bound brute", STONE, 40, 15, 6, 1, 10, 3, 100, 0), 3))
     let boss = foe("Sereth, Voice of the Four Thrones", UNDERCROFT, 170, 18, 9, 1, 10, 5, 500, 150)
     boss.boss = true
+    boss.loot = 100
+    boss.tier = 3
     f.push(boss)
     add(mut f, 2, foe("elemental shard", UNDERCROFT, 24, 15, 6, 1, 8, 3, 50, 0))
     f

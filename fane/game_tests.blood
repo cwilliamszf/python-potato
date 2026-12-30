@@ -57,6 +57,7 @@ priv fn bot_play(seed: u64, classes: str) -> Phase {
         bot_fight(mut g)
         if g.phase != .Playing { return g.phase }
         let _ = g.step("take")
+        let _ = g.step("equip best")
         bot_recover(mut g)
     }
     g.phase
@@ -329,4 +330,162 @@ test "lopsided companies can still win" {
         dbg("$classes wins $wins of 20")
         assert wins > 0
     }
+}
+
+/// The catalog index of the item called `name`.
+priv fn item_named(g: Game, name: str) -> u64 {
+    for i in 0..g.items.len() {
+        if g.items[i].name == name { return i }
+    }
+    9999
+}
+
+test "leaders always drop an item and ordinary foes sometimes do" {
+    let g = started(21, "")
+    g.room = CELLAR
+    for f in 0..g.foes.len() {
+        if g.foes[f].name.starts_with("Corwin") { g.damage_foe(f, 1000, .None) }
+    }
+    assert g.pack.len() == 1
+    assert g.items[g.pack[0]].tier == 2
+    let drops: u64 = 0
+    for seed in 1..60u64 {
+        let h = started(seed, "")
+        h.room = YARD
+        for f in 0..h.foes.len() {
+            if h.foes[f].room == YARD { h.damage_foe(f, 1000, .None) }
+        }
+        drops += h.pack.len()
+    }
+    // Four brigands at a 12% chance each, over 59 games: about 28 drops.
+    assert drops > 10 && drops < 60
+}
+
+test "items never drop twice" {
+    let g = started(22, "")
+    let seen: Vec<bool> = Vec.filled(g.items.len(), false)
+    for _ in 0..g.items.len() {
+        let .Some(i) = g.roll_item(3) else { break }
+        assert !seen[i]
+        seen[i] = true
+    }
+    assert g.roll_item(3).is_none()
+}
+
+test "drops favor classes in the party" {
+    let g = started(23, "f f f f")
+    for _ in 0..3 {
+        let .Some(i) = g.roll_item(2) else {
+            assert false
+            return
+        }
+        assert g.items[i].fits(.Fighter)
+    }
+}
+
+test "equipping a weapon changes the die and the bonuses" {
+    let g = started(24, "")
+    let i = item_named(g, "Thronebreaker")
+    g.pack.push(i)
+    let before = g.to_hit(0)
+    let out = g.step("equip 1 bran")
+    assert out.contains("Bran takes up the Thronebreaker")
+    assert g.heroes[0].weapon_die() == 12
+    assert g.to_hit(0) == before + 2
+    assert g.heroes[0].gear.keen
+    assert g.pack.is_empty()
+}
+
+test "armor and trinkets raise AC, HP and power, and swapping returns the old item" {
+    let g = started(25, "")
+    let ac = g.hero_ac(3)
+    let hp = g.heroes[3].max_hp
+    let uses = g.heroes[3].max_uses()
+    g.pack.push(item_named(g, "Mantle of stars"))
+    g.pack.push(item_named(g, "Pearl of power"))
+    let _ = g.step("equip 1 corvo")
+    let _ = g.step("equip 1 corvo")
+    assert g.hero_ac(3) == ac + 3
+    assert g.heroes[3].max_hp == hp + 6
+    assert g.heroes[3].max_uses() == uses + 2
+    g.pack.push(item_named(g, "Silk robes of warding"))
+    let _ = g.step("equip 1 corvo")
+    assert g.hero_ac(3) == ac + 1
+    assert g.heroes[3].max_hp == hp
+    assert g.pack.len() == 1 && g.items[g.pack[0]].name == "Mantle of stars"
+}
+
+test "a class item refuses the wrong class" {
+    let g = started(26, "")
+    g.pack.push(item_named(g, "Whisper"))
+    let out = g.step("equip 1 bran")
+    assert out.contains("made for a rogue")
+    assert g.pack.len() == 1
+}
+
+test "equip best gives each item to the hero it helps" {
+    let g = started(27, "")
+    g.pack.push(item_named(g, "Flametongue"))
+    g.pack.push(item_named(g, "Viper's tooth"))
+    g.pack.push(item_named(g, "Ring of protection"))
+    let _ = g.step("equip best")
+    assert g.pack.is_empty()
+    assert g.heroes[0].weapon == .Some(item_named(g, "Flametongue"))
+    assert g.heroes[2].weapon == .Some(item_named(g, "Viper's tooth"))
+    assert g.heroes[2].sneak_dice() == 2
+}
+
+test "no changing gear mid-fight" {
+    let g = started(28, "")
+    g.pack.push(item_named(g, "Ring of protection"))
+    let _ = g.step("n")
+    assert g.current().is_some()
+    let out = g.step("equip 1")
+    assert out.contains("no time to change gear")
+}
+
+test "gear sells for half its worth, only in Thornwick" {
+    let g = started(29, "")
+    g.pack.push(item_named(g, "Flametongue"))
+    let gold = g.gold
+    let _ = g.step("sell 1")
+    assert g.gold == gold + 60
+    assert g.pack.is_empty()
+    g.pack.push(item_named(g, "Ring of protection"))
+    g.room = ROAD
+    clear_room(mut g)
+    let out = g.step("sell 1")
+    assert out.contains("Sell gear in Thornwick")
+}
+
+test "strongbox caches hold an item" {
+    let g = started(30, "")
+    g.room = MIRE
+    clear_room(mut g)
+    let _ = g.step("take")
+    assert g.pack.len() == 1
+    assert g.items[g.pack[0]].tier == 2
+}
+
+test "fire weapons and holy maces add their dice" {
+    let g = started(31, "")
+    g.heroes[1].weapon = .Some(item_named(g, "Mace of disruption"))
+    g.refit(1)
+    g.room = TIDE
+    let out = ""
+    for _ in 0..40 {
+        if g.target("") is .Some(t) {
+            g.foes[t].hp = 500
+            g.out = ""
+            g.swing(1, t, .Normal)
+            out.push(g.out)
+        }
+    }
+    assert out.contains("undead flesh sizzles")
+}
+
+test "named foes take no article" {
+    assert the("brigand") == "the brigand"
+    assert the_cap("brigand") == "The brigand"
+    assert the("Corwin Halt, brigand captain") == "Corwin Halt, brigand captain"
 }

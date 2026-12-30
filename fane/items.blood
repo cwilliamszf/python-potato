@@ -1,0 +1,429 @@
+/// Equipment: the item catalog, what each item does, drops, and the pack/equip/sell commands.
+namespace fane
+
+@derive(Copy, Eq)
+pub enum Slot {
+    Weapon
+    Armor
+    Trinket
+}
+
+/// One unique item. Every bonus defaults to zero.
+pub struct Item {
+    name: str
+    slot: Slot
+    /// `.None` means anyone can use it.
+    class: Option<Class> = .None
+    tier: i64
+    value: i64
+    flavor: str
+    hit: i64 = 0
+    dmg: i64 = 0
+    /// Replaces the class weapon die when above zero.
+    die: i64 = 0
+    ac: i64 = 0
+    hp: i64 = 0
+    power: i64 = 0
+    save: i64 = 0
+    init: i64 = 0
+    /// Extra d6 of fire on every weapon hit.
+    fire: i64 = 0
+    /// Extra d6 of holy damage on weapon hits against undead.
+    holy: i64 = 0
+    /// Critical hits on 19 as well as 20.
+    keen: bool = false
+    sneak: i64 = 0
+    bolts: i64 = 0
+    /// Extra damage on missile and fireball.
+    spell: i64 = 0
+    /// Extra healing from heal and prayer.
+    mend: i64 = 0
+}
+
+/// The summed bonuses of everything a hero wears.
+pub struct Gear {
+    hit: i64 = 0
+    dmg: i64 = 0
+    die: i64 = 0
+    ac: i64 = 0
+    hp: i64 = 0
+    power: i64 = 0
+    save: i64 = 0
+    init: i64 = 0
+    fire: i64 = 0
+    holy: i64 = 0
+    keen: bool = false
+    sneak: i64 = 0
+    bolts: i64 = 0
+    spell: i64 = 0
+    mend: i64 = 0
+}
+
+pub fn catalog() -> Vec<Item> {
+    let fighter: Option<Class> = .Some(.Fighter)
+    let cleric: Option<Class> = .Some(.Cleric)
+    let rogue: Option<Class> = .Some(.Rogue)
+    let wizard: Option<Class> = .Some(.Wizard)
+    [
+        // Fighter
+        Item { name: "Brigand's bastard sword", slot: .Weapon, class: fighter, tier: 1, value: 30, die: 10, flavor: "Notched, heavy, and better balanced than it looks." },
+        Item { name: "Scale hauberk", slot: .Armor, class: fighter, tier: 1, value: 30, ac: 1, flavor: "Overlapping iron scales on a leather coat." },
+        Item { name: "Flametongue", slot: .Weapon, class: fighter, tier: 2, value: 120, hit: 1, dmg: 1, fire: 1, flavor: "Its edge smolders whenever it is drawn." },
+        Item { name: "Banded mail of the Margrave's guard", slot: .Armor, class: fighter, tier: 2, value: 120, ac: 2, hp: 4, flavor: "Still stamped with the Margrave's tower." },
+        Item { name: "Vanguard's badge", slot: .Trinket, class: fighter, tier: 2, value: 80, power: 1, init: 2, flavor: "A bronze badge given to the first through the breach." },
+        Item { name: "Thronebreaker", slot: .Weapon, class: fighter, tier: 3, value: 300, die: 12, hit: 2, dmg: 2, keen: true, flavor: "A greatsword forged to break the cult the first time." },
+        Item { name: "Plate of the Broken Crown", slot: .Armor, class: fighter, tier: 3, value: 300, ac: 3, hp: 8, flavor: "Full plate, its crest a crown split in four." },
+        Item { name: "Warlord's torc", slot: .Trinket, class: fighter, tier: 3, value: 200, hit: 1, power: 1, save: 1, flavor: "A heavy neck-ring of twisted gold." },
+        // Cleric
+        Item { name: "Iron morningstar", slot: .Weapon, class: cleric, tier: 1, value: 30, dmg: 1, flavor: "A spiked head on an ash haft." },
+        Item { name: "Blessed chain shirt", slot: .Armor, class: cleric, tier: 1, value: 30, ac: 1, flavor: "Each ring was dipped in hearth-ash." },
+        Item { name: "Mace of disruption", slot: .Weapon, class: cleric, tier: 2, value: 120, hit: 1, dmg: 1, holy: 2, flavor: "The drowned recoil from it." },
+        Item { name: "Hearthward breastplate", slot: .Armor, class: cleric, tier: 2, value: 120, ac: 2, save: 1, flavor: "Warm to the touch, even in the marsh." },
+        Item { name: "Prayer beads of Ilse", slot: .Trinket, class: cleric, tier: 2, value: 80, power: 1, mend: 3, flavor: "Worn smooth by a lifetime of vigils." },
+        Item { name: "Sunforged maul", slot: .Weapon, class: cleric, tier: 3, value: 300, die: 10, hit: 2, dmg: 2, fire: 1, holy: 1, flavor: "It glows like a banked fire." },
+        Item { name: "Vestments of the Quiet Hearth", slot: .Armor, class: cleric, tier: 3, value: 300, ac: 3, hp: 6, save: 1, flavor: "Stolen from the chapel long ago, and glad to go home." },
+        Item { name: "Hearthstone reliquary", slot: .Trinket, class: cleric, tier: 3, value: 200, power: 2, mend: 5, flavor: "A chip of the first hearthstone in a silver case." },
+        // Rogue
+        Item { name: "Fine stiletto", slot: .Weapon, class: rogue, tier: 1, value: 30, hit: 1, flavor: "Thin enough to slip between rings of mail." },
+        Item { name: "Oiled leather jerkin", slot: .Armor, class: rogue, tier: 1, value: 30, ac: 1, flavor: "Supple and silent." },
+        Item { name: "Viper's tooth", slot: .Weapon, class: rogue, tier: 2, value: 120, hit: 1, sneak: 1, flavor: "A curved dagger with a groove for poison." },
+        Item { name: "Shadowweave leathers", slot: .Armor, class: rogue, tier: 2, value: 120, ac: 2, init: 2, flavor: "The light slides off them." },
+        Item { name: "Cutpurse gloves", slot: .Trinket, class: rogue, tier: 2, value: 80, hit: 1, power: 1, flavor: "Fingerless, and very quick." },
+        Item { name: "Whisper", slot: .Weapon, class: rogue, tier: 3, value: 300, hit: 2, dmg: 2, keen: true, sneak: 1, flavor: "A black rapier that makes no sound leaving its sheath." },
+        Item { name: "Cloak of the Blackmire", slot: .Armor, class: rogue, tier: 3, value: 300, ac: 3, save: 2, flavor: "Woven from marsh-reed and shadow." },
+        Item { name: "Vial of smoke-glass", slot: .Trinket, class: rogue, tier: 3, value: 200, power: 1, init: 4, sneak: 1, flavor: "Break it, and be elsewhere." },
+        // Wizard
+        Item { name: "Rowan staff", slot: .Weapon, class: wizard, tier: 1, value: 30, hit: 1, power: 1, flavor: "Rowan wards off ill luck, they say in Thornwick." },
+        Item { name: "Silk robes of warding", slot: .Armor, class: wizard, tier: 1, value: 30, ac: 1, flavor: "Stitched with small protective sigils." },
+        Item { name: "Wand of the Ember", slot: .Weapon, class: wizard, tier: 2, value: 120, bolts: 1, spell: 2, flavor: "A cinder that never cools, bound in brass." },
+        Item { name: "Robe of the Margrave's magus", slot: .Armor, class: wizard, tier: 2, value: 120, ac: 2, save: 1, flavor: "The magus did not survive the first siege. The robe did." },
+        Item { name: "Pearl of power", slot: .Trinket, class: wizard, tier: 2, value: 80, power: 2, flavor: "It hums with stored spells." },
+        Item { name: "Staff of the Four Thrones", slot: .Weapon, class: wizard, tier: 3, value: 300, power: 2, bolts: 1, spell: 4, flavor: "Four stones, four colors, one terrible purpose." },
+        Item { name: "Mantle of stars", slot: .Armor, class: wizard, tier: 3, value: 300, ac: 3, hp: 6, flavor: "Night sky, folded into cloth." },
+        Item { name: "Tome of the Voice", slot: .Trinket, class: wizard, tier: 3, value: 200, power: 1, bolts: 1, spell: 2, flavor: "Sereth's own grimoire, annotated in a cramped red hand." },
+        // Anyone
+        Item { name: "Ring of protection", slot: .Trinket, tier: 1, value: 40, ac: 1, flavor: "A plain silver band, cold as a coin." },
+        Item { name: "Lucky copper", slot: .Trinket, tier: 1, value: 30, save: 1, init: 1, flavor: "Pierced and strung on a cord. Heads every time." },
+        Item { name: "Amulet of health", slot: .Trinket, tier: 2, value: 100, hp: 8, flavor: "A red stone that pulses like a heart." },
+        Item { name: "Boots of the gale", slot: .Trinket, tier: 3, value: 180, ac: 1, init: 4, save: 1, flavor: "They never quite touch the ground." },
+    ]
+}
+
+pub fn slot_name(s: Slot) -> str {
+    match s {
+        .Weapon => "weapon"
+        .Armor => "armor"
+        .Trinket => "trinket"
+    }
+}
+
+/// What an item does, in a few words.
+pub fn item_effects(it: Item) -> str {
+    let p: Vec<str> = []
+    if it.die > 0 { p.push("1d${it.die} damage") }
+    if it.hit != 0 { p.push("+${it.hit} hit") }
+    if it.dmg != 0 { p.push("+${it.dmg} damage") }
+    if it.ac != 0 { p.push("+${it.ac} AC") }
+    if it.hp != 0 { p.push("+${it.hp} max HP") }
+    if it.power != 0 { p.push("+${it.power} power") }
+    if it.save != 0 { p.push("+${it.save} saves") }
+    if it.init != 0 { p.push("+${it.init} initiative") }
+    if it.fire != 0 { p.push("+${it.fire}d6 fire") }
+    if it.holy != 0 { p.push("+${it.holy}d6 vs undead") }
+    if it.keen { p.push("crits on 19-20") }
+    if it.sneak != 0 { p.push("+${it.sneak}d6 sneak attack") }
+    if it.bolts != 0 { p.push("+${it.bolts} missile bolt") }
+    if it.spell != 0 { p.push("+${it.spell} spell damage") }
+    if it.mend != 0 { p.push("+${it.mend} healing") }
+    std.text.join(p, ", ")
+}
+
+pub fn item_line(it: Item) -> str {
+    let who = if it.class is .Some(c) { class_name(c) } else { "any class" }
+    "${it.name} (${who} ${slot_name(it.slot)}, tier ${it.tier}): ${item_effects(it)}"
+}
+
+/// A rough worth used to pick the better of two items.
+pub fn item_score(it: Item, c: Class) -> i64 {
+    let die_gain = if it.die > 0 { it.die - weapon_die(c) } else { 0 }
+    let s = it.hit * 3 + it.dmg * 2 + die_gain + it.ac * 3 + it.hp / 2 + it.power * 3 + it.save * 2 + it.init
+    s += it.fire * 4 + it.holy * 2 + it.sneak * 4 + it.bolts * 4 + it.spell + it.mend
+    if it.keen { s += 3 }
+    s
+}
+
+pub fn Item.fits(it: Item, c: Class) -> bool {
+    if it.class is .Some(k) { k == c } else { true }
+}
+
+pub fn Hero.weapon_die(h: Hero) -> i64 {
+    if h.gear.die > 0 { h.gear.die } else { weapon_die(h.class) }
+}
+
+/// The item a hero wears in `slot`, if any.
+pub fn Hero.worn(h: Hero, slot: Slot) -> Option<u64> {
+    match slot {
+        .Weapon => h.weapon
+        .Armor => h.armor
+        .Trinket => h.trinket
+    }
+}
+
+/// Recompute a hero's gear totals from what they wear, adjusting max HP for the difference.
+pub fn Game.refit(mut g: Game, h: u64) {
+    let total = Gear {}
+    for slot in [Slot.Weapon, Slot.Armor, Slot.Trinket] {
+        if g.heroes[h].worn(slot) is .Some(i) {
+            let it = g.items[i].clone()
+            total.hit += it.hit
+            total.dmg += it.dmg
+            if it.die > 0 { total.die = it.die }
+            total.ac += it.ac
+            total.hp += it.hp
+            total.power += it.power
+            total.save += it.save
+            total.init += it.init
+            total.fire += it.fire
+            total.holy += it.holy
+            if it.keen { total.keen = true }
+            total.sneak += it.sneak
+            total.bolts += it.bolts
+            total.spell += it.spell
+            total.mend += it.mend
+        }
+    }
+    let hp_delta = total.hp - g.heroes[h].gear.hp
+    let power_delta = total.power - g.heroes[h].gear.power
+    g.heroes[h].gear = total
+    g.heroes[h].max_hp += hp_delta
+    if hp_delta > 0 || g.heroes[h].hp > g.heroes[h].max_hp {
+        g.heroes[h].hp = std.num.min(g.heroes[h].hp + std.num.max(hp_delta, 0), g.heroes[h].max_hp)
+    }
+    g.heroes[h].uses = std.num.max(std.num.min(g.heroes[h].uses + power_delta, g.heroes[h].max_uses()), 0)
+}
+
+pub fn Game.weapon_label(g: Game, h: u64) -> str {
+    let die = g.heroes[h].weapon_die()
+    if g.heroes[h].weapon is .Some(i) { "${g.items[i].name} 1d$die" } else { "${weapon_name(g.heroes[h].class)} 1d$die" }
+}
+
+// ---------------------------------------------------------------- drops
+
+priv fn Game.party_has(g: Game, it: Item) -> bool {
+    for x in g.heroes {
+        if it.fits(x.class) { return true }
+    }
+    false
+}
+
+/// A random unfound item of `tier` (or lower if that tier is exhausted), favoring the party's classes.
+pub fn Game.roll_item(mut g: Game, tier: i64) -> Option<u64> {
+    loop (t: i64 = tier) {
+        if t < 1 { break .None }
+        let useful: Vec<u64> = []
+        let any: Vec<u64> = []
+        for i in 0..g.items.len() {
+            if !g.found[i] && g.items[i].tier == t {
+                any.push(i)
+                if g.party_has(g.items[i]) { useful.push(i) }
+            }
+        }
+        let pool = if !useful.is_empty() { useful } else { any }
+        if pool.is_empty() {
+            continue(t - 1)
+        }
+        let k = (g.rng.die(pool.len().to_i64()) - 1).to_u64()
+        let i = pool[k]
+        g.found[i] = true
+        break .Some(i)
+    }
+}
+
+/// Put a found item in the pack and say what it is.
+pub fn Game.gain_item(mut g: Game, i: u64, how: str) {
+    g.pack.push(i)
+    g.say("$how ${item_line(g.items[i])}")
+    g.say("    \"${g.items[i].flavor}\" (pack #${g.pack.len()}; type equip ${g.pack.len()} or equip best)")
+}
+
+/// A slain foe may drop something.
+pub fn Game.drop_from(mut g: Game, f: u64) {
+    if g.rng.die(100) > g.foes[f].loot { return }
+    if g.roll_item(g.foes[f].tier) is .Some(i) {
+        g.gain_item(i, "  ${the_cap(g.foes[f].name)} drops:")
+    } else {
+        let coins = 20 * g.foes[f].tier
+        g.gold += coins
+        g.say("  ${the_cap(g.foes[f].name)} carried a purse of $coins gold.")
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+pub fn Game.show_pack(mut g: Game) {
+    g.say("Equipped:")
+    for h in 0..g.heroes.len() {
+        let worn: Vec<str> = []
+        for slot in [Slot.Weapon, Slot.Armor, Slot.Trinket] {
+            if g.heroes[h].worn(slot) is .Some(i) { worn.push(g.items[i].name.clone()) }
+        }
+        let list = if worn.is_empty() { "starting gear only" } else { std.text.join(worn, ", ") }
+        g.say("  ${g.heroes[h].name}: $list")
+    }
+    if g.pack.is_empty() {
+        g.say("The pack holds no gear.")
+        return
+    }
+    g.say("Pack:")
+    for k in 0..g.pack.len() {
+        let it = g.items[g.pack[k]].clone()
+        g.say("  ${k + 1}) ${item_line(it)}  [worth ${it.value / 2} gold]")
+    }
+}
+
+/// Wear pack item `k` (0-based) on hero `h`, returning whatever they wore before to the pack.
+pub fn Game.wear(mut g: Game, h: u64, k: u64) {
+    let i = g.pack[k]
+    let slot = g.items[i].slot
+    let old = g.heroes[h].worn(slot)
+    match slot {
+        .Weapon => g.heroes[h].weapon = .Some(i)
+        .Armor => g.heroes[h].armor = .Some(i)
+        .Trinket => g.heroes[h].trinket = .Some(i)
+    }
+    let _ = g.pack.remove(k) ?? 0
+    if old is .Some(o) { g.pack.push(o) }
+    g.refit(h)
+    let back = if old is .Some(o) { " (${g.items[o].name} goes back in the pack)" } else { "" }
+    g.say("${g.heroes[h].name} takes up the ${g.items[i].name}.$back")
+}
+
+/// How much better pack item `i` is for hero `h` than what they wear now.
+priv fn Game.gain_for(g: Game, h: u64, i: u64) -> i64 {
+    let c = g.heroes[h].class
+    let new = item_score(g.items[i], c)
+    let old: i64 = if g.heroes[h].worn(g.items[i].slot) is .Some(o) { item_score(g.items[o], c) } else { 0 }
+    new - old
+}
+
+pub fn Game.equip(mut g: Game, words: Vec<str>) {
+    if g.pack.is_empty() {
+        g.say("The pack holds no gear.")
+        return
+    }
+    let what = if words.len() > 1 { words[1].clone() } else { "best" }
+    if what == "best" || what == "all" {
+        g.equip_best()
+        return
+    }
+    let n = std.num.parse_u64(what) ?? 0
+    if n < 1 || n > g.pack.len() {
+        g.say("Equip which? Give a pack number from 1 to ${g.pack.len()}, or: equip best.")
+        return
+    }
+    let k = n - 1
+    let i = g.pack[k]
+    let it = g.items[i].clone()
+    let target: Option<u64> = if words.len() > 2 {
+        g.ally(words[2], .None)
+    } else {
+        let best: Option<u64> = .None
+        let gain: i64 = -1000
+        for h in 0..g.heroes.len() {
+            if it.fits(g.heroes[h].class) && !g.heroes[h].dead && g.gain_for(h, i) > gain {
+                gain = g.gain_for(h, i)
+                best = .Some(h)
+            }
+        }
+        best
+    }
+    let .Some(h) = target else {
+        g.say("No one in your company can use the ${it.name}.")
+        return
+    }
+    if !it.fits(g.heroes[h].class) {
+        g.say("The ${it.name} is made for a ${item_who(it)}, not a ${class_name(g.heroes[h].class)}.")
+        return
+    }
+    g.wear(h, k)
+}
+
+priv fn item_who(it: Item) -> str {
+    if it.class is .Some(c) { class_name(c) } else { "anyone" }
+}
+
+/// Hand out every pack item to whichever living hero it improves most.
+pub fn Game.equip_best(mut g: Game) {
+    let changed = true
+    let any = false
+    let guard: u64 = 0
+    while changed && guard < 50 {
+        guard += 1
+        changed = false
+        let best_k: u64 = 0
+        let best_h: u64 = 0
+        let best_gain: i64 = 0
+        for k in 0..g.pack.len() {
+            let i = g.pack[k]
+            for h in 0..g.heroes.len() {
+                if g.items[i].fits(g.heroes[h].class) && !g.heroes[h].dead {
+                    let gain = g.gain_for(h, i)
+                    if gain > best_gain {
+                        best_gain = gain
+                        best_k = k
+                        best_h = h
+                    }
+                }
+            }
+        }
+        if best_gain > 0 {
+            g.wear(best_h, best_k)
+            changed = true
+            any = true
+        }
+    }
+    if !any {
+        g.say("Everyone already carries the best of what you have.")
+    }
+}
+
+pub fn Game.sell(mut g: Game, words: Vec<str>) {
+    if !g.rooms[g.room].safe {
+        g.say("There is no one out here to buy it. Sell gear in Thornwick.")
+        return
+    }
+    let n = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+    if n < 1 || n > g.pack.len() {
+        g.say("Sell which? Give a pack number (see: pack).")
+        return
+    }
+    let i = g.pack[n - 1]
+    let price = g.items[i].value / 2
+    let _ = g.pack.remove(n - 1) ?? 0
+    g.gold += price
+    g.say("The Thornwick folk pay $price gold for the ${g.items[i].name}. (${g.gold} gold)")
+}
+
+test "the catalog has armor and a weapon at every tier for every class" {
+    let items = catalog()
+    for c in [Class.Fighter, Class.Cleric, Class.Rogue, Class.Wizard] {
+        for tier in 1..=3i64 {
+            let weapon = false
+            let armor = false
+            for it in items {
+                if it.class == .Some(c) && it.tier == tier {
+                    if it.slot == .Weapon { weapon = true }
+                    if it.slot == .Armor { armor = true }
+                }
+            }
+            assert weapon && armor
+        }
+    }
+}
+
+test "every item does something" {
+    for it in catalog() {
+        assert !item_effects(it).is_empty()
+        assert it.value > 0
+    }
+}
