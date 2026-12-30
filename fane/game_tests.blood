@@ -3,8 +3,7 @@ namespace fane
 /// A game past party creation, with fixed dice. `classes` is what a player types, e.g. "f c r w".
 priv fn started(seed: u64, classes: str) -> Game {
     let g = Game.new(seed)
-    let _ = g.step(classes)
-    let _ = g.step("")
+    let _ = g.step("quick $classes")
     g
 }
 
@@ -13,6 +12,12 @@ priv fn clear_room(mut g: Game) {
     for i in 0..g.foes.len() {
         if g.foes[i].room == g.room { g.foes[i].hp = 0 }
     }
+}
+
+priv fn party_hp(g: Game) -> i64 {
+    let t: i64 = 0
+    for x in g.heroes { t += x.hp }
+    t
 }
 
 priv fn party_fraction(g: Game) -> i64 {
@@ -63,27 +68,83 @@ priv fn bot_play(seed: u64, classes: str) -> Phase {
     g.phase
 }
 
-test "choosing four callings and naming them starts the game in Thornwick" {
+test "building a hero walks through race, class, scores and name" {
     let g = Game.new(1)
-    assert g.phase == .Choosing
-    let bad = g.step("fighter bard")
-    assert bad.contains("not a calling")
-    let short = g.step("f c")
-    assert short.contains("exactly four")
-    let ok = g.step("f f c w")
-    assert ok.contains("Bran the fighter, Ilsa the fighter, Wren the cleric, Corvo the wizard")
-    let out = g.step("Ada Bo")
-    assert g.phase == .Playing
-    assert out.contains("Thornwick Green")
-    assert g.heroes.len() == 4
-    assert g.heroes[0].name == "Ada" && g.heroes[1].name == "Bo" && g.heroes[2].name == "Wren"
-    assert g.heroes[1].class == .Fighter && g.heroes[2].class == .Cleric && g.heroes[3].class == .Wizard
+    assert g.phase == .Creating
+    assert g.step("troll").contains("not a race")
+    assert g.step("dwarf").contains("Choose a class")
+    assert g.step("necromancer").contains("not a class")
+    assert g.step("paladin").contains("point buy")
+    let arr = g.step("array")
+    assert arr.contains("Assign 15 14 13 12 10 8")
+    assert g.step("15 15 13 12 10 8").contains("exactly these numbers")
+    let named = g.step("15 10 14 8 12 13")
+    assert named.contains("Name your dwarf paladin")
+    assert named.contains("CON 16*")
+    let joined = g.step("Hilda Stonebrow")
+    assert joined.contains("Hilda Stonebrow the dwarf paladin joins the company")
+    assert joined.contains("Hero 2 of 4")
+    let h = g.heroes[0].clone()
+    assert h.race == .Dwarf && h.class == .Paladin
+    assert h.st == 15 && h.cn == 16 && h.wi == 13 && h.ch == 13
+    assert g.phase == .Creating
 }
 
-test "Enter picks one of each class" {
+test "point buy refuses scores out of range or over budget" {
+    let g = Game.new(2)
+    let _ = g.step("elf")
+    let _ = g.step("ranger")
+    let _ = g.step("buy")
+    assert g.step("16 14 13 12 10 8").contains("from 8 to 15")
+    assert g.step("15 15 15 15 8 8").contains("cost 36 points")
+    let ok = g.step("10 15 13 8 14 10")
+    assert ok.contains("2 points left unspent")
+    assert ok.contains("Name your elf ranger")
+    let _ = g.step("")
+    assert g.heroes[0].dx == 17 && g.heroes[0].it == 9
+    assert g.heroes[0].name == "Bran"
+}
+
+test "rolled scores can be rerolled twice and must be used as rolled" {
+    let g = Game.new(3)
+    let _ = g.step("half-orc")
+    let _ = g.step("barbarian")
+    assert g.step("roll").contains("You rolled:")
+    let first = g.draft.pool.clone()
+    assert first.len() == 6
+    for n in first { assert n >= 3 && n <= 18 }
+    assert g.step("reroll").contains("1 left")
+    assert !g.step("reroll").contains("reroll (")
+    assert g.step("reroll").contains("No rerolls left")
+    assert g.step("18 18 18 18 18 18").contains("exactly these numbers")
+    let _ = g.step("auto")
+    let pool = g.draft.pool.clone()
+    pool.sort()
+    // auto puts the best roll in STR for a barbarian.
+    assert g.draft.scores[0] == pool[5]
+}
+
+test "quick fills the rest of the company" {
+    let g = Game.new(4)
+    let _ = g.step("gnome")
+    let _ = g.step("wizard")
+    let _ = g.step("array")
+    let _ = g.step("auto")
+    let _ = g.step("Fizzwick")
+    assert g.step("quick bard bard").contains("needs 3 more")
+    let out = g.step("quick monk druid bard")
+    assert g.phase == .Playing
+    assert out.contains("Thornwick Green")
+    assert g.heroes[0].name == "Fizzwick" && g.heroes[0].it == 17
+    assert g.heroes[1].class == .Monk && g.heroes[2].class == .Druid && g.heroes[3].class == .Bard
+    assert g.heroes[3].race == .HalfElf
+}
+
+test "plain quick gives one fighter, cleric, rogue and wizard" {
     let g = started(2, "")
     assert g.heroes[0].class == .Fighter && g.heroes[1].class == .Cleric
     assert g.heroes[2].class == .Rogue && g.heroes[3].class == .Wizard
+    assert g.heroes[0].race == .Human && g.heroes[3].race == .Gnome
 }
 
 test "entering a lair rolls initiative and waits for a hero" {
@@ -215,6 +276,7 @@ test "leveling up announces the new perk" {
 test "fireball hits every foe in the room" {
     let g = started(18, "")
     g.room = YARD
+    g.fighting = true
     g.heroes[3].level = 6
     g.heroes[3].uses = 9
     assert g.power(3, "fireball", "")
@@ -230,6 +292,7 @@ test "turn only works when undead are present" {
     g.heroes[1].level = 4
     g.heroes[1].uses = 6
     g.room = YARD
+    g.fighting = true
     assert !g.power(1, "turn", "")
     g.room = TIDE
     assert g.power(1, "turn", "")
@@ -488,4 +551,190 @@ test "named foes take no article" {
     assert the("brigand") == "the brigand"
     assert the_cap("brigand") == "The brigand"
     assert the("Corwin Halt, brigand captain") == "Corwin Halt, brigand captain"
+}
+
+// ---------------------------------------------------------------- races and the new classes
+
+/// A fresh fight in the toll-keep yard, with hero `h` at `level` and plenty of power.
+priv fn yard_fight(seed: u64, classes: str, h: u64, level: i64) -> Game {
+    let g = started(seed, classes)
+    g.room = YARD
+    g.fighting = true
+    g.heroes[h].level = level
+    g.heroes[h].uses = 20
+    g
+}
+
+test "fighting powers wait for a fight" {
+    let g = started(30, "")
+    assert g.step("fireball").contains("Save fireball for a fight")
+    assert g.step("rage").contains("No one in your company knows rage")
+}
+
+test "rage halves the blows a barbarian takes and ends with the fight" {
+    let g = yard_fight(31, "b c r w", 0, 1)
+    assert g.power(0, "rage", "1")
+    assert g.heroes[0].raging
+    let hp = g.heroes[0].hp
+    g.foes[4].atk = 40
+    g.foes[4].dn = 1
+    g.foes[4].dd = 1
+    g.foes[4].db = 9
+    g.foe_attack_on(4, 0)
+    assert g.heroes[0].hp == hp - 7
+    g.end_combat()
+    assert !g.heroes[0].raging
+}
+
+test "a half-orc refuses to fall once per rest" {
+    let g = started(32, "b c r w")
+    assert g.heroes[0].race == .HalfOrc
+    g.hurt(0, g.heroes[0].hp + 3)
+    assert g.heroes[0].hp == 1 && g.heroes[0].endured
+    g.hurt(0, 4)
+    assert g.heroes[0].hp <= 0 && !g.heroes[0].dead
+}
+
+test "a paladin's aura shields every ally" {
+    let g = started(33, "p c r w")
+    let before = g.hero_ac(3)
+    g.heroes[0].level = 3
+    assert g.hero_ac(3) == before + 1
+    g.heroes[0].hp = 0
+    assert g.hero_ac(3) == before
+}
+
+test "lay on hands works outside a fight" {
+    let g = started(34, "p c r w")
+    g.heroes[2].hp = 1
+    let out = g.step("lay wren")
+    assert out.contains("lays a glowing hand on Wren")
+    assert g.heroes[2].hp > 1
+}
+
+test "hunter's mark adds damage to the ranger's quarry" {
+    let g = yard_fight(35, "ranger c r w", 0, 1)
+    assert g.power(0, "mark", "1")
+    let here = g.foes_here()
+    assert g.foes[here[0]].marked || g.foes[here[0]].hp <= 0
+}
+
+test "volley looses an arrow at every foe" {
+    let g = yard_fight(36, "ranger c r w", 0, 3)
+    g.heroes[0].dx = 30
+    assert g.power(0, "volley", "")
+    for f in g.foes_here() { assert g.foes[f].hp < g.foes[f].max_hp }
+}
+
+test "a stunned foe loses its turn" {
+    let g = yard_fight(37, "m c r w", 0, 4)
+    let f = g.foes_here()[0]
+    g.foes[f].stunned = true
+    let hp = party_hp(g)
+    g.foe_turn(f)
+    assert g.out.contains("loses its turn")
+    assert !g.foes[f].stunned
+    assert party_hp(g) == hp
+}
+
+test "monk unarmed strikes grow at level 4 and use DEX" {
+    let g = started(38, "m c r w")
+    assert g.heroes[0].weapon_die() == 6
+    assert g.heroes[0].attack_mod() == modifier(g.heroes[0].dx)
+    g.heroes[0].level = 4
+    assert g.heroes[0].weapon_die() == 8
+}
+
+test "inspire courage raises the party's attacks" {
+    let g = yard_fight(39, "bard c r w", 0, 1)
+    let before = g.to_hit(2)
+    assert g.power(0, "inspire", "")
+    assert g.to_hit(2) == before + 1
+    assert !g.power(0, "inspire", "")
+}
+
+test "cutting words and entangle weaken foe attacks" {
+    let g = yard_fight(40, "bard d r w", 0, 3)
+    g.heroes[1].level = 3
+    g.heroes[1].uses = 20
+    assert g.power(0, "cut", "1")
+    let f = g.foes_here()[0]
+    assert g.foes[f].mocked == 3
+    assert g.power(1, "entangle", "")
+    for k in g.foes_here() { assert g.foes[k].tangled }
+}
+
+test "dissonant whispers hurt and stun" {
+    let g = yard_fight(41, "bard c r w", 0, 5)
+    g.foes[4].hp = 100
+    g.foes[4].max_hp = 100
+    let target = g.foes_here()[0]
+    assert g.power(0, "whispers", "1")
+    assert g.foes[target].stunned
+    assert g.foes[target].hp < 100
+}
+
+test "wild shape gives a druid bear hit points that leave with the fight" {
+    let g = yard_fight(42, "d c r w", 0, 4)
+    let max = g.heroes[0].max_hp
+    assert g.power(0, "shape", "")
+    assert g.heroes[0].beast && g.heroes[0].hp == max + 13
+    assert g.heroes[0].weapon_die() == 10
+    g.restore(0, 5, "test")
+    assert g.heroes[0].hp == max + 13
+    g.end_combat()
+    assert !g.heroes[0].beast && g.heroes[0].hp == max
+}
+
+test "thorn whip costs nothing" {
+    let g = yard_fight(43, "d c r w", 0, 1)
+    let uses = g.heroes[0].uses
+    assert g.power(0, "thorn", "1")
+    assert g.out.contains("whip of thorns")
+    assert g.heroes[0].uses == uses
+}
+
+test "dread costs a hero a turn unless they make the Will save" {
+    let g = started(44, "")
+    g.heroes[0].wi = 1
+    g.heroes[1].hp = 0
+    g.heroes[2].hp = 0
+    g.heroes[3].hp = 0
+    g.dread(0, 40)
+    assert g.heroes[0].stunned
+    g.heroes[0].stunned = false
+    g.dread(0, -40)
+    assert !g.heroes[0].stunned
+}
+
+test "elves and bards can search for traps" {
+    let g = started(45, "")
+    assert g.heroes[0].search().is_none()
+    g.heroes[0].race = .Elf
+    assert g.heroes[0].search().is_some()
+    let b = quick_hero("b", .Bard)
+    assert b.search().is_none()
+    b.level = 2
+    assert b.search().is_some()
+}
+
+test "a halfling's luck rerolls natural ones" {
+    let found = false
+    for seed in 1..60u64 {
+        let g = yard_fight(seed, "r c f w", 0, 1)
+        let f = g.foes_here()[0]
+        g.swing(0, f, .Normal)
+        if g.out.contains("lucky: rerolled a 1") { found = true }
+    }
+    assert found
+}
+
+test "every class finishes the dungeon sometimes" {
+    let wins: i64 = 0
+    for seed in 1..=8u64 {
+        if bot_play(seed * 31, "b p ranger m") == .Won { wins += 1 }
+        if bot_play(seed * 37, "bard d p f") == .Won { wins += 1 }
+    }
+    dbg("new classes: wins $wins of 16")
+    assert wins >= 3
 }

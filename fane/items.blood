@@ -34,9 +34,9 @@ pub struct Item {
     keen: bool = false
     sneak: i64 = 0
     bolts: i64 = 0
-    /// Extra damage on missile and fireball.
+    /// Extra damage on damaging spells: missile, fireball, thorn whip, lightning, whispers.
     spell: i64 = 0
-    /// Extra healing from heal and prayer.
+    /// Extra healing from every healing power.
     mend: i64 = 0
 }
 
@@ -64,6 +64,12 @@ pub fn catalog() -> Vec<Item> {
     let cleric: Option<Class> = .Some(.Cleric)
     let rogue: Option<Class> = .Some(.Rogue)
     let wizard: Option<Class> = .Some(.Wizard)
+    let barbarian: Option<Class> = .Some(.Barbarian)
+    let paladin: Option<Class> = .Some(.Paladin)
+    let ranger: Option<Class> = .Some(.Ranger)
+    let monk: Option<Class> = .Some(.Monk)
+    let bard: Option<Class> = .Some(.Bard)
+    let druid: Option<Class> = .Some(.Druid)
     [
         // Fighter
         Item { name: "Brigand's bastard sword", slot: .Weapon, class: fighter, tier: 1, value: 30, die: 10, flavor: "Notched, heavy, and better balanced than it looks." },
@@ -101,6 +107,60 @@ pub fn catalog() -> Vec<Item> {
         Item { name: "Staff of the Four Thrones", slot: .Weapon, class: wizard, tier: 3, value: 300, power: 2, bolts: 1, spell: 4, flavor: "Four stones, four colors, one terrible purpose." },
         Item { name: "Mantle of stars", slot: .Armor, class: wizard, tier: 3, value: 300, ac: 3, hp: 6, flavor: "Night sky, folded into cloth." },
         Item { name: "Tome of the Voice", slot: .Trinket, class: wizard, tier: 3, value: 200, power: 1, bolts: 1, spell: 2, flavor: "Sereth's own grimoire, annotated in a cramped red hand." },
+        // Barbarian
+        Item { name: "Toll-keep cleaver", slot: .Weapon, class: barbarian, tier: 1, value: 30, dmg: 1, flavor: "Meant for meat, and not particular about whose." },
+        Item { name: "Wolfhide mantle", slot: .Armor, class: barbarian, tier: 1, value: 30, ac: 1, hp: 2, flavor: "Still smells of the north road." },
+        Item { name: "Marrowsplitter", slot: .Weapon, class: barbarian, tier: 2, value: 120, hit: 1, dmg: 2, flavor: "A double axe with a split haft bound in copper." },
+        Item { name: "Mire-troll hide", slot: .Armor, class: barbarian, tier: 2, value: 120, ac: 2, hp: 6, flavor: "Thick, grey, and faintly warm." },
+        Item { name: "Bloodstone fetish", slot: .Trinket, class: barbarian, tier: 2, value: 80, power: 1, hp: 4, flavor: "A red stone on a thong of braided hair." },
+        Item { name: "Ruin of Thrones", slot: .Weapon, class: barbarian, tier: 3, value: 300, hit: 2, dmg: 3, keen: true, flavor: "A greataxe that has taken the head of a king." },
+        Item { name: "Hide of the stone-bound", slot: .Armor, class: barbarian, tier: 3, value: 300, ac: 3, hp: 10, flavor: "Scaled with flakes of living rock." },
+        Item { name: "Horn of the first clan", slot: .Trinket, class: barbarian, tier: 3, value: 200, power: 1, hit: 1, save: 1, flavor: "One blast and the marsh-birds go silent." },
+        // Paladin
+        Item { name: "Oathsworn blade", slot: .Weapon, class: paladin, tier: 1, value: 30, hit: 1, flavor: "Its crossguard is engraved with a vow." },
+        Item { name: "Knight's brigandine", slot: .Armor, class: paladin, tier: 1, value: 30, ac: 1, flavor: "Studded plates sewn into red cloth." },
+        Item { name: "Dawnbringer", slot: .Weapon, class: paladin, tier: 2, value: 120, hit: 1, dmg: 1, holy: 1, flavor: "It glows faintly when the dead are near." },
+        Item { name: "Margrave's half-plate", slot: .Armor, class: paladin, tier: 2, value: 120, ac: 2, save: 1, flavor: "Dented where a cultist's mace once found it." },
+        Item { name: "Symbol of the vow", slot: .Trinket, class: paladin, tier: 2, value: 80, power: 1, mend: 3, flavor: "A silver tower on a chain." },
+        Item { name: "Oathkeeper", slot: .Weapon, class: paladin, tier: 3, value: 300, die: 10, hit: 2, dmg: 2, holy: 2, flavor: "The sword that broke the cult's first Voice." },
+        Item { name: "Aegis of the Quiet Hearth", slot: .Armor, class: paladin, tier: 3, value: 300, ac: 3, hp: 6, save: 1, flavor: "Full plate warmed from within." },
+        Item { name: "Seal of the Margrave", slot: .Trinket, class: paladin, tier: 3, value: 200, power: 2, save: 1, flavor: "A signet with the authority to raise armies." },
+        // Ranger
+        Item { name: "Yew hunting bow", slot: .Weapon, class: ranger, tier: 1, value: 30, hit: 1, flavor: "Strung tight and straight-shooting." },
+        Item { name: "Reed-stalker's leathers", slot: .Armor, class: ranger, tier: 1, value: 30, ac: 1, flavor: "Dyed the color of marsh grass." },
+        Item { name: "Heron-feather longbow", slot: .Weapon, class: ranger, tier: 2, value: 120, hit: 1, dmg: 2, flavor: "Fletched arrows come with it, grey and silent." },
+        Item { name: "Mirewalker's coat", slot: .Armor, class: ranger, tier: 2, value: 120, ac: 2, init: 2, flavor: "It never seems to get wet." },
+        Item { name: "Quiver of the hunt", slot: .Trinket, class: ranger, tier: 2, value: 80, power: 1, dmg: 1, flavor: "There is always one more arrow in it." },
+        Item { name: "Galestring", slot: .Weapon, class: ranger, tier: 3, value: 300, die: 10, hit: 2, dmg: 2, keen: true, flavor: "The wind itself carries its arrows." },
+        Item { name: "Cloak of the hidden road", slot: .Armor, class: ranger, tier: 3, value: 300, ac: 3, save: 2, flavor: "You can follow its wearer only if they wish it." },
+        Item { name: "Wolf-tooth necklace", slot: .Trinket, class: ranger, tier: 3, value: 200, power: 1, hit: 1, init: 3, flavor: "Every tooth a wolf of the north road." },
+        // Monk
+        Item { name: "Iron knuckle wraps", slot: .Weapon, class: monk, tier: 1, value: 30, dmg: 1, flavor: "Linen bound over iron studs." },
+        Item { name: "Quilted gi", slot: .Armor, class: monk, tier: 1, value: 30, ac: 1, flavor: "Patched and comfortable." },
+        Item { name: "Hands of the river", slot: .Weapon, class: monk, tier: 2, value: 120, hit: 1, dmg: 1, power: 1, flavor: "Blue wraps that move like water." },
+        Item { name: "Robe of the empty hand", slot: .Armor, class: monk, tier: 2, value: 120, ac: 2, save: 1, flavor: "It has no pockets, and needs none." },
+        Item { name: "Prayer cord of stillness", slot: .Trinket, class: monk, tier: 2, value: 80, power: 1, init: 2, flavor: "A hundred knots, each a breath." },
+        Item { name: "Fists of the four winds", slot: .Weapon, class: monk, tier: 3, value: 300, hit: 2, dmg: 3, keen: true, flavor: "Gauntlets of feather-light bronze." },
+        Item { name: "Mantle of the still mountain", slot: .Armor, class: monk, tier: 3, value: 300, ac: 3, hp: 6, save: 1, flavor: "Grey silk that turns blades like stone." },
+        Item { name: "Bead of the open eye", slot: .Trinket, class: monk, tier: 3, value: 200, power: 2, init: 2, flavor: "A glass bead with a pupil that follows you." },
+        // Bard
+        Item { name: "Swept-hilt sabre", slot: .Weapon, class: bard, tier: 1, value: 30, hit: 1, flavor: "Elegant, and quicker than it looks." },
+        Item { name: "Peacock doublet", slot: .Armor, class: bard, tier: 1, value: 30, ac: 1, flavor: "Hard leather under loud silk." },
+        Item { name: "Singing sword", slot: .Weapon, class: bard, tier: 2, value: 120, hit: 1, dmg: 1, spell: 2, flavor: "It hums the tune you are thinking of." },
+        Item { name: "Minstrel's mail", slot: .Armor, class: bard, tier: 2, value: 120, ac: 2, init: 1, flavor: "Fine rings that jingle only when asked." },
+        Item { name: "Lute of Thornwick", slot: .Trinket, class: bard, tier: 2, value: 80, power: 2, mend: 2, flavor: "Every tavern in the north knows its voice." },
+        Item { name: "Blade of the last verse", slot: .Weapon, class: bard, tier: 3, value: 300, hit: 2, dmg: 2, spell: 3, keen: true, flavor: "Each kill it takes adds a line to an endless song." },
+        Item { name: "Coat of many colors", slot: .Armor, class: bard, tier: 3, value: 300, ac: 3, save: 2, flavor: "The colors shift to suit the company." },
+        Item { name: "Harp of the Four", slot: .Trinket, class: bard, tier: 3, value: 200, power: 2, mend: 3, save: 1, flavor: "Four strings, one for each throne, all in tune at last." },
+        // Druid
+        Item { name: "Blackthorn cudgel", slot: .Weapon, class: druid, tier: 1, value: 30, hit: 1, spell: 1, flavor: "Still sprouting leaves." },
+        Item { name: "Bark-bound hides", slot: .Armor, class: druid, tier: 1, value: 30, ac: 1, flavor: "Hide stitched with strips of oak bark." },
+        Item { name: "Sickle of the moon", slot: .Weapon, class: druid, tier: 2, value: 120, hit: 1, spell: 3, flavor: "Silver, curved, and very old." },
+        Item { name: "Mossweave cloak", slot: .Armor, class: druid, tier: 2, value: 120, ac: 2, hp: 4, flavor: "Living moss, kept green somehow." },
+        Item { name: "Acorn of the old wood", slot: .Trinket, class: druid, tier: 2, value: 80, power: 1, mend: 3, flavor: "It will be an oak in a thousand years." },
+        Item { name: "Staff of the stormcaller", slot: .Weapon, class: druid, tier: 3, value: 300, hit: 2, spell: 5, power: 1, flavor: "Sparks crawl along its knots." },
+        Item { name: "Hide of the great bear", slot: .Armor, class: druid, tier: 3, value: 300, ac: 3, hp: 8, flavor: "From the bear that taught the first druid its shape." },
+        Item { name: "Heartwood totem", slot: .Trinket, class: druid, tier: 3, value: 200, power: 2, mend: 4, flavor: "Carved from the heart of a lightning-struck oak." },
         // Anyone
         Item { name: "Ring of protection", slot: .Trinket, tier: 1, value: 40, ac: 1, flavor: "A plain silver band, cold as a coin." },
         Item { name: "Lucky copper", slot: .Trinket, tier: 1, value: 30, save: 1, init: 1, flavor: "Pierced and strung on a cord. Heads every time." },
@@ -157,6 +217,8 @@ pub fn Item.fits(it: Item, c: Class) -> bool {
 }
 
 pub fn Hero.weapon_die(h: Hero) -> i64 {
+    if h.beast { return 10 }
+    if h.class == .Monk && h.level >= 4 { return std.num.max(h.gear.die, 8) }
     if h.gear.die > 0 { h.gear.die } else { weapon_die(h.class) }
 }
 
@@ -406,7 +468,7 @@ pub fn Game.sell(mut g: Game, words: Vec<str>) {
 
 test "the catalog has armor and a weapon at every tier for every class" {
     let items = catalog()
-    for c in [Class.Fighter, Class.Cleric, Class.Rogue, Class.Wizard] {
+    for c in CLASSES {
         for tier in 1..=3i64 {
             let weapon = false
             let armor = false

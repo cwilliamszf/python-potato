@@ -1,0 +1,505 @@
+/// Class powers for all ten classes, healing in and out of fights, and the AI that plays a hero's turn.
+namespace fane
+
+/// Powers that work outside a fight.
+pub fn is_healing(name: str) -> bool {
+    match name {
+        "heal" | "prayer" | "revive" | "lay on hands" | "healing word" | "mend" | "wholeness of body" => true
+        _ => false
+    }
+}
+
+/// A class power used on hero `h`'s turn. `word` is what the player typed. Returns whether the turn was spent.
+pub fn Game.power(mut g: Game, h: u64, word: str, arg: str) -> bool {
+    let x = g.heroes[h].clone()
+    let .Some(p) = find_perk(x.class, word) else {
+        g.say("${x.name} is a ${class_name(x.class)} and knows nothing of $word.")
+        return false
+    }
+    let name = p.name.clone()
+    if x.level < p.level {
+        g.say("${x.name} learns $name at level ${p.level}.")
+        return false
+    }
+    if p.cost < 0 {
+        g.say("$name is always at work; it needs no order.")
+        return false
+    }
+    let cost = x.cost_of(name)
+    if x.uses < cost {
+        g.say("${x.name} has ${x.uses} power left; $name needs $cost. Rest to recover.")
+        return false
+    }
+    if !g.fighting && !is_healing(name) {
+        g.say("Save $name for a fight.")
+        return false
+    }
+    let done = if is_healing(name) { g.support(h, name, arg) } else { g.strike_power(h, name, arg) }
+    if done {
+        g.heroes[h].uses -= cost
+    }
+    done
+}
+
+/// Fighting powers: blows, spells and battle cries.
+priv fn Game.strike_power(mut g: Game, h: u64, name: str, arg: str) -> bool {
+    let x = g.heroes[h].clone()
+    let here = g.foes_here()
+    if here.is_empty() {
+        g.say("There is nothing here to fight.")
+        return false
+    }
+    match name {
+        "surge" => {
+            g.say("${x.name} surges forward in a flurry of steel!")
+            g.attack(h, arg, .Normal)
+            g.one_more(h, arg, .Normal)
+        }
+        "guard" => {
+            g.heroes[h].guarding = true
+            g.say("${x.name} plants their feet and dares the foes to come. (+2 AC, foes turn on them)")
+            g.attack(h, arg, .Normal)
+        }
+        "feint" => {
+            g.say("${x.name} feints high and slips low.")
+            g.attack(h, arg, .Feint)
+        }
+        "shadowstrike" => {
+            g.say("${x.name} melts into the shadows and strikes!")
+            g.attack(h, arg, .Shadow)
+        }
+        "smite" | "divine smite" => {
+            let calls = if x.class == .Paladin { "swears an oath, and their blade blazes with radiance" } else { "calls down the Hearth's fire" }
+            g.say("${x.name} $calls!")
+            g.attack(h, arg, .Smite)
+        }
+        "magic missile" => {
+            let .Some(t) = g.target(arg) else { return false }
+            let bolts = x.missile_bolts()
+            let per: i64 = if x.has("empowered spells") { 2 } else { 1 }
+            let dmg = g.rng.roll(bolts, 4) + bolts * per + x.gear.spell
+            g.say("${x.name} speaks a word of force. $bolts bolts of light streak out and cannot miss.")
+            g.damage_foe(t, dmg, .None)
+        }
+        "fireball" => {
+            let dmg = g.rng.roll(x.level, 6) + (if x.has("empowered spells") { x.level } else { 0 }) + x.gear.spell
+            g.say("${x.name} hurls a bead of fire that blooms into a roaring sphere! ($dmg fire)")
+            g.hit_all(here, dmg)
+        }
+        "haste" => {
+            if g.hasted {
+                g.say("The company is already hasted.")
+                return false
+            }
+            g.hasted = true
+            g.say("${x.name} traces a silver rune. The whole company moves at twice the speed of thought!")
+        }
+        "bless" => {
+            if g.blessed {
+                g.say("The company is already blessed.")
+                return false
+            }
+            g.blessed = true
+            g.say("${x.name} raises the hearth-sign. The company fights with warmth at its back. (+1 to hit and damage)")
+        }
+        "turn undead" => {
+            let dead: Vec<u64> = []
+            for f in here {
+                if g.foes[f].undead { dead.push(f) }
+            }
+            if dead.is_empty() {
+                g.say("There are no undead here to turn.")
+                return false
+            }
+            let dmg = g.rng.roll(3, 6) + x.level
+            g.say("${x.name} lifts the holy symbol and white light floods the room! ($dmg to the undead)")
+            g.hit_all(dead, dmg)
+        }
+        "rage" => {
+            if x.raging {
+                g.say("${x.name} is already raging.")
+                return false
+            }
+            g.heroes[h].raging = true
+            g.heroes[h].rage_left = 3
+            g.say("${x.name} roars and the red rage takes them! (three rounds: +2 damage, blows against them lose a third)")
+            g.attack(h, arg, .Normal)
+        }
+        "reckless attack" => {
+            g.heroes[h].reckless = true
+            g.say("${x.name} throws caution away! (+4 to hit; foes gain +4 against them until their next turn)")
+            g.attack(h, arg, .Normal)
+        }
+        "radiant aura" => {
+            let dmg = g.rng.roll(2, 8)
+            g.say("${x.name} blazes like a dawn! ($dmg radiant to every foe)")
+            g.hit_all(here, dmg)
+            for t in g.standing() {
+                let amount = g.rng.die(8)
+                g.restore(t, amount, "  The light warms")
+            }
+        }
+        "hunter's mark" => {
+            let .Some(t) = g.target(arg) else { return false }
+            g.foes[t].marked = true
+            g.say("${x.name} marks ${the(g.foes[t].name)} as quarry.")
+            g.attack(h, arg, .Normal)
+        }
+        "volley" => {
+            g.say("${x.name} looses a volley of arrows!")
+            for f in here {
+                if g.phase == .Playing && g.foes[f].hp > 0 { g.swing(h, f, .Normal) }
+            }
+        }
+        "flurry of blows" => {
+            g.say("${x.name} becomes a blur of fists and feet!")
+            g.attack(h, arg, .Normal)
+            g.one_more(h, arg, .Normal)
+        }
+        "patient defense" => {
+            g.heroes[h].defending = true
+            g.say("${x.name} settles into a patient, flowing guard. (+4 AC until their next turn)")
+            g.attack(h, arg, .Normal)
+        }
+        "stunning strike" => {
+            g.say("${x.name} aims for a nerve cluster.")
+            g.attack(h, arg, .Stun)
+        }
+        "inspire courage" => {
+            let level: i64 = if x.has("virtuoso") { 2 } else { 1 }
+            if g.inspired >= level {
+                g.say("The company is already inspired.")
+                return false
+            }
+            g.inspired = level
+            g.say("${x.name} strikes up a marching song of old Thornwick! (+$level to hit and damage)")
+        }
+        "cutting words" => {
+            let .Some(t) = g.target(arg) else { return false }
+            let bite: i64 = if x.has("virtuoso") { 5 } else { 3 }
+            if g.foes[t].mocked >= bite {
+                g.say("${the_cap(g.foes[t].name)} is already shaken.")
+                return false
+            }
+            g.foes[t].mocked = bite
+            g.say("${x.name} mocks ${the(g.foes[t].name)} so cruelly that it falters. (-$bite to its attacks)")
+        }
+        "dissonant whispers" => {
+            let .Some(t) = g.target(arg) else { return false }
+            let dmg = g.rng.roll(3, 6) + std.num.max(modifier(x.ch), 0) + x.gear.spell
+            g.say("${x.name} whispers a melody only ${the(g.foes[t].name)} can hear. It reels in agony! ($dmg psychic)")
+            g.foes[t].stunned = true
+            g.damage_foe(t, dmg, .None)
+        }
+        "thorn whip" => {
+            let .Some(t) = g.target(arg) else { return false }
+            let dmg = g.rng.die(6) + modifier(x.wi) + x.level / 2 + x.gear.spell
+            g.spell_attack(h, t, modifier(x.wi), dmg, "lashes ${the(g.foes[t].name)} with a whip of thorns")
+        }
+        "fire bolt" => {
+            let .Some(t) = g.target(arg) else { return false }
+            let dmg = g.rng.die(10) + x.level / 2 + x.gear.spell
+            g.spell_attack(h, t, modifier(x.it), dmg, "flings a mote of fire at ${the(g.foes[t].name)}")
+        }
+        "entangle" => {
+            g.say("${x.name} stamps the floor and roots burst through the stone, gripping every foe! (-2 to their attacks and AC)")
+            for f in here { g.foes[f].tangled = true }
+        }
+        "wild shape" => {
+            if x.beast {
+                g.say("${x.name} is already a bear.")
+                return false
+            }
+            let extra = 5 + 2 * x.level
+            g.heroes[h].beast = true
+            g.heroes[h].hp = std.num.max(g.heroes[h].hp, 0) + extra
+            g.say("${x.name} swells into a great cave bear! (+$extra HP, +2 AC, 1d10 claws)")
+        }
+        "call lightning" => {
+            let dmg = g.rng.roll(x.level, 6) + x.gear.spell
+            g.say("${x.name} calls the storm indoors. Lightning forks through every foe! ($dmg)")
+            g.hit_all(here, dmg)
+        }
+        _ => {
+            g.say("Nothing happens.")
+            return false
+        }
+    }
+    true
+}
+
+/// A cantrip that rolls to hit with the caster's spell ability.
+priv fn Game.spell_attack(mut g: Game, h: u64, t: u64, ability: i64, dmg: i64, what: str) {
+    let x = g.heroes[h].clone()
+    let d = g.rng.die(20)
+    let bonus = 2 + x.level / 2 + ability + x.gear.hit + g.inspired + (if g.blessed { 1 } else { 0 })
+    let ac = g.foes[t].ac - (if g.foes[t].tangled { 2 } else { 0 })
+    let line = "${x.name} $what: ${d}${signed(bonus)} = ${d + bonus} vs AC $ac."
+    if d == 1 || (d != 20 && d + bonus < ac) {
+        g.say("$line Miss.")
+        return
+    }
+    g.say("$line Hit!")
+    g.damage_foe(t, std.num.max(dmg, 1), .None)
+}
+
+/// One extra weapon blow, if a foe still stands.
+priv fn Game.one_more(mut g: Game, h: u64, arg: str, blow: Blow) {
+    if g.phase != .Playing { return }
+    if g.target(arg) is .Some(t) { g.swing(h, t, blow) }
+}
+
+/// The same damage to every foe in a list (area spells).
+priv fn Game.hit_all(mut g: Game, foes: Vec<u64>, dmg: i64) {
+    for f in foes {
+        if g.phase == .Playing && g.foes[f].hp > 0 { g.damage_foe(f, dmg, .None) }
+    }
+}
+
+/// Healing powers, usable in or out of a fight.
+pub fn Game.support(mut g: Game, h: u64, name: str, arg: str) -> bool {
+    let x = g.heroes[h].clone()
+    let grace: i64 = (if x.has("healer's grace") { 3 } else { 0 }) + x.gear.mend
+    if name == "prayer" {
+        g.say("${x.name} kneels and prays aloud. Warmth spreads through the company.")
+        for t in 0..g.heroes.len() {
+            if !g.heroes[t].dead {
+                let amount = g.rng.die(8) + x.level + grace
+                g.restore(t, amount, "  The prayer reaches")
+            }
+        }
+        return true
+    }
+    if name == "wholeness of body" {
+        if x.hp >= x.max_hp {
+            g.say("${x.name} is already whole.")
+            return false
+        }
+        g.restore(h, 3 * x.level + grace, "${x.name} breathes deeply and mends")
+        return true
+    }
+    if name == "revive" {
+        let target: Option<u64> = if arg.is_empty() { g.first_fallen() } else { g.ally(arg, .None) }
+        let .Some(t) = target else {
+            g.say("No one has fallen.")
+            return false
+        }
+        if g.heroes[t].able() {
+            g.say("${g.heroes[t].name} is still on their feet.")
+            return false
+        }
+        g.heroes[t].dead = false
+        g.heroes[t].hp = std.num.max(g.heroes[t].max_hp / 2, 1)
+        g.say("${x.name} speaks ${g.heroes[t].name}'s name into the hearth-light, and ${g.heroes[t].name} draws breath again! (${g.heroes[t].hp}/${g.heroes[t].max_hp})")
+        return true
+    }
+    let .Some(t) = g.ally(arg, .None) else {
+        g.say("No one needs healing, or that is no one in your company.")
+        return false
+    }
+    if g.heroes[t].dead {
+        g.say("${g.heroes[t].name} is beyond healing. Only a cleric's revive, or the chapel, can help now.")
+        return false
+    }
+    let amount: i64 = match name {
+        "heal" => g.rng.die(8) + modifier(x.wi) + 2 * x.level + grace
+        "lay on hands" => std.num.max(modifier(x.ch), 0) + 2 * x.level + grace
+        "healing word" => g.rng.die(6) + modifier(x.ch) + x.level + grace
+        _ => g.rng.die(8) + modifier(x.wi) + x.level + grace
+    }
+    let how: str = match name {
+        "heal" => "${x.name} lays hands on"
+        "lay on hands" => "${x.name} lays a glowing hand on"
+        "healing word" => "${x.name} sings a word of healing to"
+        _ => "${x.name} calls green life into"
+    }
+    g.restore(t, std.num.max(amount, 1), how)
+    true
+}
+
+pub fn Game.first_fallen(g: Game) -> Option<u64> {
+    for i in 0..g.heroes.len() {
+        if !g.heroes[i].able() { return .Some(i) }
+    }
+    .None
+}
+
+/// Heal up to max HP; never takes away a druid's extra bear hit points.
+pub fn Game.restore(mut g: Game, t: u64, amount: i64, how: str) {
+    let before = g.heroes[t].hp
+    let healed = std.num.min(std.num.max(before, 0) + amount, g.heroes[t].max_hp)
+    g.heroes[t].hp = std.num.max(before, healed)
+    let name = g.heroes[t].name.clone()
+    let woke = if before <= 0 && g.heroes[t].hp > 0 { " and they stir" } else { "" }
+    g.say("$how $name: +${g.heroes[t].hp - before} HP (${g.heroes[t].hp}/${g.heroes[t].max_hp})$woke.")
+}
+
+/// A power named outside a fight: the first hero who knows it and can pay for it uses it.
+pub fn Game.power_outside(mut g: Game, word: str, arg: str) {
+    let known = false
+    for h in g.standing() {
+        let x = g.heroes[h].clone()
+        if find_perk(x.class, word) is .Some(p) {
+            known = true
+            if !is_healing(p.name) {
+                g.say("Save ${p.name} for a fight.")
+                return
+            }
+            if x.level >= p.level && x.uses >= x.cost_of(p.name) {
+                let _ = g.power(h, word, arg)
+                return
+            }
+        }
+    }
+    if known {
+        g.say("No one in your company can call on $word right now.")
+    } else {
+        g.say("No one in your company knows $word.")
+    }
+}
+
+// ---------------------------------------------------------------- the AI
+
+/// The foe the AI should hit: a rogue wants one it can sneak-attack, a ranger its quarry, everyone else the weakest.
+priv fn Game.ai_target(g: Game, h: u64) -> str {
+    let here = g.foes_here()
+    let best: u64 = 0
+    let c = g.heroes[h].class
+    for k in 0..here.len() {
+        let f = here[k]
+        let b = here[best]
+        if c == .Rogue {
+            let open_f = !g.foes[f].acted || g.foes[f].flanked
+            let open_b = !g.foes[b].acted || g.foes[b].flanked
+            if open_f && !open_b { best = k } else if open_f == open_b && g.foes[f].hp < g.foes[b].hp { best = k }
+        } else if c == .Ranger && g.foes[f].marked != g.foes[b].marked {
+            if g.foes[f].marked { best = k }
+        } else if g.foes[f].hp < g.foes[b].hp {
+            best = k
+        }
+    }
+    "${best + 1}"
+}
+
+priv fn Game.ai_try(mut g: Game, h: u64, name: str, arg: str) -> bool {
+    if !g.heroes[h].has(name) || g.heroes[h].uses < g.heroes[h].cost_of(name) { return false }
+    g.power(h, name, arg)
+}
+
+/// The lowest health among living heroes, in percent.
+priv fn Game.worst_wound(g: Game) -> i64 {
+    let worst: i64 = 100
+    for y in g.heroes {
+        if !y.dead { worst = std.num.min(worst, y.hp * 100 / y.max_hp) }
+    }
+    worst
+}
+
+/// How many living heroes are under 60% health.
+priv fn Game.hurt_count(g: Game) -> i64 {
+    let hurt: i64 = 0
+    for y in g.heroes {
+        if !y.dead && y.hp * 100 < y.max_hp * 60 { hurt += 1 }
+    }
+    hurt
+}
+
+/// A healer's first duty: pick up a fallen ally, then patch the worst wound.
+priv fn Game.ai_heal(mut g: Game, h: u64, power: str, threshold: i64) -> bool {
+    if g.first_fallen() is .Some(f) {
+        if !g.heroes[f].dead {
+            let fname = std.text.ascii_lower_str(g.heroes[f].name)
+            if g.ai_try(h, power, fname) { return true }
+        }
+    }
+    g.worst_wound() < threshold && g.ai_try(h, power, "")
+}
+
+/// Take a sensible action for hero `h`.
+pub fn Game.ai_act(mut g: Game, h: u64) {
+    let x = g.heroes[h].clone()
+    let t = g.ai_target(h)
+    let foes = g.foes_here()
+    let healer = x.class == .Cleric || x.class == .Druid || x.class == .Bard || x.class == .Paladin
+    if x.hp * 4 < x.max_hp && g.potions > 0 && !healer {
+        if g.drink_in_fight(h, "") { return }
+    }
+    let boss_here = false
+    for f in foes { if g.foes[f].boss { boss_here = true } }
+    let big = foes.len() >= 3 || boss_here
+    let tf = g.target(t) ?? 0
+    match x.class {
+        .Cleric => {
+            if g.first_fallen() is .Some(f) {
+                let fname = std.text.ascii_lower_str(g.heroes[f].name)
+                if g.ai_try(h, "revive", fname) { return }
+            }
+            if g.hurt_count() >= 2 && g.ai_try(h, "prayer", "") { return }
+            if g.ai_heal(h, "heal", 45) { return }
+            if !g.blessed && big && x.uses >= 2 && g.ai_try(h, "bless", "") { return }
+            if g.ai_try(h, "turn undead", "") { return }
+            if x.uses >= 3 && g.ai_try(h, "smite", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Fighter => {
+            if g.ai_try(h, "surge", t) { return }
+            if g.ai_try(h, "guard", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Rogue => {
+            if g.ai_try(h, "shadowstrike", t) { return }
+            let open = !g.foes[tf].acted || g.foes[tf].flanked
+            if !open && g.ai_try(h, "feint", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Wizard => {
+            if boss_here && !g.hasted && g.ai_try(h, "haste", "") { return }
+            if foes.len() >= 3 && g.ai_try(h, "fireball", "") { return }
+            if (x.uses >= 3 || g.foes[tf].hp <= 12 || boss_here) && g.ai_try(h, "magic missile", t) { return }
+            if g.ai_try(h, "fire bolt", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Barbarian => {
+            if !x.raging && (big || x.uses >= 2 || g.foes[tf].hp >= 20) && g.ai_try(h, "rage", t) { return }
+            if x.hp * 2 > x.max_hp && g.ai_try(h, "reckless attack", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Paladin => {
+            if g.ai_heal(h, "lay on hands", 35) { return }
+            if foes.len() >= 3 && g.ai_try(h, "radiant aura", "") { return }
+            if x.uses >= 2 && g.ai_try(h, "divine smite", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Ranger => {
+            if foes.len() >= 3 && g.ai_try(h, "volley", "") { return }
+            if !g.foes[tf].marked && g.foes[tf].hp >= 15 && g.ai_try(h, "hunter's mark", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Monk => {
+            if x.hp * 10 < x.max_hp * 4 && g.ai_try(h, "wholeness of body", "") { return }
+            if !g.foes[tf].stunned && g.foes[tf].hp >= 20 && g.ai_try(h, "stunning strike", t) { return }
+            if g.ai_try(h, "flurry of blows", t) { return }
+            g.attack(h, t, .Normal)
+        }
+        .Bard => {
+            if g.ai_heal(h, "healing word", 40) { return }
+            if g.inspired == 0 && big && g.ai_try(h, "inspire courage", "") { return }
+            if boss_here && g.ai_try(h, "dissonant whispers", t) { return }
+            if boss_here && g.foes[tf].mocked == 0 && g.ai_try(h, "cutting words", t) { return }
+            if g.inspired == 0 && g.ai_try(h, "inspire courage", "") { return }
+            g.attack(h, t, .Normal)
+        }
+        .Druid => {
+            if g.ai_heal(h, "mend", 45) { return }
+            if foes.len() >= 3 && g.ai_try(h, "call lightning", "") { return }
+            if !x.beast && big && g.ai_try(h, "wild shape", "") { return }
+            if foes.len() >= 3 && !g.foes[tf].tangled && g.ai_try(h, "entangle", "") { return }
+            if x.beast {
+                g.attack(h, t, .Normal)
+                return
+            }
+            if g.ai_try(h, "thorn whip", t) { return }
+            g.attack(h, t, .Normal)
+        }
+    }
+}

@@ -1,5 +1,16 @@
-/// Classes, their level-by-level progression, and the numbers derived from a hero's scores.
+/// Races, classes, their level-by-level progression, and the numbers derived from a hero's scores.
 namespace fane
+
+@derive(Copy, Eq)
+pub enum Race {
+    Human
+    Elf
+    Dwarf
+    Halfling
+    HalfOrc
+    Gnome
+    HalfElf
+}
 
 @derive(Copy, Eq)
 pub enum Class {
@@ -7,10 +18,21 @@ pub enum Class {
     Cleric
     Rogue
     Wizard
+    Barbarian
+    Paladin
+    Ranger
+    Monk
+    Bard
+    Druid
 }
+
+pub const RACES: [Race; 7] = [Race.Human, Race.Elf, Race.Dwarf, Race.Halfling, Race.HalfOrc, Race.Gnome, Race.HalfElf]
+pub const CLASSES: [Class; 10] = [Class.Fighter, Class.Cleric, Class.Rogue, Class.Wizard, Class.Barbarian, Class.Paladin, Class.Ranger, Class.Monk, Class.Bard, Class.Druid]
+pub const ABILITIES: [str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"]
 
 pub struct Hero {
     name: str
+    race: Race = .Human
     class: Class
     level: i64 = 1
     xp: i64 = 0
@@ -22,14 +44,25 @@ pub struct Hero {
     it: i64 = 10
     wi: i64 = 10
     ch: i64 = 10
-    /// Points spent on class powers; refilled by rest and by leveling.
+    /// Points spent on class powers; refilled by rest.
     uses: i64 = 0
     /// Slain outright (-10 HP or worse). A hero at 0 or below who is not slain is merely down.
     dead: bool = false
     guarding: bool = false
     defending: bool = false
-    /// The fighter's last stand has been spent since the last rest.
+    /// Barbarian: raging until the fight ends. Reckless: open to blows until the next turn.
+    raging: bool = false
+    /// Rounds of rage left, counted down at the start of the barbarian's turns.
+    rage_left: i64 = 0
+    reckless: bool = false
+    /// Druid in bear form until the fight ends.
+    beast: bool = false
+    /// Loses the next turn (dread, for instance).
+    stunned: bool = false
+    /// Spent since the last rest: the fighter's last stand or the barbarian's relentless rage,
+    /// and the half-orc's relentless endurance.
     last_stand: bool = false
+    endured: bool = false
     /// Catalog indices of what the hero wears; `.None` means starting gear.
     weapon: Option<u64> = .None
     armor: Option<u64> = .None
@@ -38,10 +71,11 @@ pub struct Hero {
     gear: Gear = Gear {}
 }
 
-/// One step of a class's progression. A `cost` of -1 marks a passive.
+/// One step of a class's progression. A `cost` of -1 marks a passive; `key` is the command word.
 pub struct Perk {
     level: i64
     name: str
+    key: str
     cost: i64
     text: str
 }
@@ -50,65 +84,141 @@ pub const MAX_LEVEL: i64 = 6
 /// Extra first-level hit points, so one unlucky blow does not end a hero in the first field.
 pub const HERO_HP: i64 = 4
 
-priv fn perk(level: i64, name: str, cost: i64, text: str) -> Perk {
-    Perk { level, name: name.clone(), cost, text: text.clone() }
+priv fn perk(level: i64, name: str, key: str, cost: i64, text: str) -> Perk {
+    Perk { level, name: name.clone(), key: key.clone(), cost, text: text.clone() }
+}
+
+priv fn passive(level: i64, name: str, text: str) -> Perk {
+    Perk { level, name: name.clone(), key: "", cost: -1, text: text.clone() }
 }
 
 /// Every class gains something at every level from 1 to 6.
 pub fn perks(c: Class) -> Vec<Perk> {
     match c {
         .Fighter => [
-            perk(1, "surge", 1, "Make one extra attack this turn."),
-            perk(2, "cleave", -1, "When you drop a foe, swing at another at once (once per turn)."),
-            perk(3, "guard", 0, "Attack and stand guard: foes turn on you, and you gain +2 AC until your next turn."),
-            perk(4, "weapon mastery", -1, "+1 to hit and +2 damage."),
-            perk(5, "extra attack", -1, "Every attack strikes twice."),
-            perk(6, "last stand", -1, "Once per rest, a blow that would drop you leaves you at 1 HP."),
+            perk(1, "surge", "surge", 1, "Make one extra attack this turn."),
+            passive(2, "cleave", "When you drop a foe, swing at another at once (once per turn)."),
+            perk(3, "guard", "guard", 0, "Attack and stand guard: foes turn on you, and you gain +2 AC until your next turn."),
+            passive(4, "weapon mastery", "+1 to hit and +2 damage."),
+            passive(5, "extra attack", "Every attack strikes twice."),
+            passive(6, "last stand", "Once per rest, a blow that would drop you leaves you at 1 HP."),
         ]
         .Cleric => [
-            perk(1, "heal", 1, "Restore 1d8 + WIS + 2 per level HP to one ally, even a fallen one."),
-            perk(1, "bless", 1, "The party gains +1 to hit and damage for the rest of the fight."),
-            perk(2, "healer's grace", -1, "Your healing restores 3 more hit points."),
-            perk(3, "prayer", 2, "Restore 1d8 + level HP to every living ally."),
-            perk(4, "turn", 1, "Holy light sears every undead foe for 3d6 + level."),
-            perk(5, "revive", 3, "Return a fallen or slain ally to life at half health."),
-            perk(6, "smite", 1, "A mace blow wreathed in holy fire: +3d8 damage on a hit."),
+            perk(1, "heal", "heal", 1, "Restore 1d8 + WIS + 2 per level HP to one ally, even a fallen one."),
+            perk(1, "bless", "bless", 1, "The party gains +1 to hit and damage for the rest of the fight."),
+            passive(2, "healer's grace", "Your healing restores 3 more hit points."),
+            perk(3, "prayer", "prayer", 2, "Restore 1d8 + level HP to every living ally."),
+            perk(4, "turn undead", "turn", 1, "Holy light sears every undead foe for 3d6 + level."),
+            perk(5, "revive", "revive", 3, "Return a fallen or slain ally to life at half health."),
+            perk(6, "smite", "smite", 1, "A mace blow wreathed in holy fire: +3d8 damage on a hit."),
         ]
         .Rogue => [
-            perk(1, "sneak attack", -1, "+1d6 per two levels against a foe that has not acted yet, or that an ally struck this round."),
-            perk(1, "feint", 1, "Your next blow is a sneak attack, whatever the circumstances."),
-            perk(2, "trap sense", -1, "Spot and disarm traps before they spring; +1 to Reflex saves."),
-            perk(3, "evasion", -1, "A successful Reflex save means no damage at all."),
-            perk(4, "uncanny dodge", -1, "+2 AC."),
-            perk(5, "shadowstrike", 2, "+4 to hit, a sneak attack, and a hit is always critical."),
-            perk(6, "deadly precision", -1, "Sneak attacks deal 2d6 more."),
+            passive(1, "sneak attack", "+1d6 per two levels against a foe that has not acted yet, or that an ally struck this round."),
+            perk(1, "feint", "feint", 1, "Your next blow is a sneak attack, whatever the circumstances."),
+            passive(2, "trap sense", "Spot and disarm traps before they spring; +1 to Reflex saves."),
+            passive(3, "evasion", "A successful Reflex save means no damage at all."),
+            passive(4, "uncanny dodge", "+2 AC."),
+            perk(5, "shadowstrike", "shadowstrike", 2, "+4 to hit, a sneak attack, and a hit is always critical."),
+            passive(6, "deadly precision", "Sneak attacks deal 2d6 more."),
         ]
         .Wizard => [
-            perk(1, "missile", 1, "Bolts of force that never miss: two at level 1, one more every other level, 1d4+1 each."),
-            perk(2, "arcane ward", -1, "+2 AC."),
-            perk(3, "fireball", 2, "Fire washes over every foe: 1d6 per level."),
-            perk(4, "empowered spells", -1, "Missiles deal +1 per bolt; fireball adds your level."),
-            perk(5, "haste", 3, "For the rest of the fight, every hero's attack strikes once more."),
-            perk(6, "spell mastery", -1, "Missile costs nothing."),
+            perk(1, "fire bolt", "bolt", 0, "A mote of fire (attack with INT): 1d10 + half your level."),
+            perk(1, "magic missile", "missile", 1, "Bolts of force that never miss: three at level 1, one more every other level, 1d4+1 each."),
+            passive(2, "arcane ward", "+2 AC."),
+            perk(3, "fireball", "fireball", 2, "Fire washes over every foe: 1d6 per level."),
+            passive(4, "empowered spells", "Missiles deal +1 per bolt; fireball adds your level."),
+            perk(5, "haste", "haste", 3, "For the rest of the fight, every hero's attack strikes once more."),
+            passive(6, "spell mastery", "Magic missile costs nothing."),
+        ]
+        .Barbarian => [
+            perk(1, "rage", "rage", 1, "Rage for three rounds: +2 damage, and every blow against you loses a third."),
+            perk(2, "reckless attack", "reckless", 0, "Attack at +4 to hit; foes gain +4 to hit you until your next turn."),
+            passive(3, "danger sense", "+3 to Reflex saves."),
+            passive(4, "brutal critical", "Critical hits roll one more weapon die."),
+            passive(5, "extra attack", "Every attack strikes twice."),
+            passive(6, "relentless rage", "While raging, once per rest a blow that would drop you leaves you at 1 HP."),
+        ]
+        .Paladin => [
+            perk(1, "lay on hands", "lay", 1, "Restore CHA + 2 per level HP to one ally, even a fallen one."),
+            perk(1, "divine smite", "smite", 1, "A hit deals +2d8 radiant damage, and 1d8 more to the undead."),
+            passive(2, "divine grace", "+2 to all saves."),
+            passive(3, "aura of protection", "While you stand, every ally gains +1 AC."),
+            passive(4, "improved smite", "Divine smite deals 1d8 more."),
+            passive(5, "extra attack", "Every attack strikes twice."),
+            perk(6, "radiant aura", "radiant", 2, "Every foe takes 2d8 radiant damage and every living ally heals 1d8."),
+        ]
+        .Ranger => [
+            perk(1, "hunter's mark", "mark", 1, "Mark a foe and strike it: your hits on it deal +1d6 for the fight."),
+            passive(2, "favored terrain", "+2 initiative and +1 to Reflex saves."),
+            perk(3, "volley", "volley", 2, "Loose one arrow at every foe."),
+            passive(4, "keen aim", "+1 to hit and damage."),
+            passive(5, "extra attack", "Every attack strikes twice."),
+            passive(6, "slayer's eye", "Against marked foes: +1d6 more damage, and crits on 19-20."),
+        ]
+        .Monk => [
+            passive(1, "martial arts", "Unarmed strikes use DEX and deal 1d6, rising to 1d8 at level 4. Every attack adds one more strike. AC adds WIS."),
+            perk(1, "flurry of blows", "flurry", 1, "Attack, then strike once more."),
+            perk(2, "patient defense", "patient", 1, "Attack and gain +4 AC until your next turn."),
+            passive(3, "evasion", "A successful Reflex save means no damage at all."),
+            perk(4, "stunning strike", "stun", 1, "Strike; on a hit the foe must save or lose its next turn."),
+            passive(5, "extra attack", "Every attack strikes twice."),
+            perk(6, "wholeness of body", "wholeness", 2, "Heal yourself 3 HP per level."),
+        ]
+        .Bard => [
+            perk(1, "inspire courage", "inspire", 1, "The party gains +1 to hit and damage for the fight (+2 with virtuoso)."),
+            perk(1, "healing word", "word", 1, "Restore 1d6 + CHA + level HP to one ally, even a fallen one."),
+            passive(2, "jack of all trades", "+1 to all saves, and you can search for traps."),
+            perk(3, "cutting words", "cut", 1, "Mock a foe: its attacks suffer -3 for the rest of the fight (-5 with virtuoso)."),
+            passive(4, "song of rest", "When the party rests, everyone recovers 2 more HP per bard level."),
+            perk(5, "dissonant whispers", "whispers", 2, "A foe takes 3d6 + CHA psychic damage and loses its next turn."),
+            passive(6, "virtuoso", "Inspire courage grants +2, and cutting words -5."),
+        ]
+        .Druid => [
+            perk(1, "thorn whip", "thorn", 0, "A lash of thorns (attack with WIS): 1d6 + WIS + half your level."),
+            perk(1, "mend", "mend", 1, "Restore 1d8 + WIS + level HP to one ally, even a fallen one."),
+            passive(2, "barkskin", "+2 AC."),
+            perk(3, "entangle", "entangle", 2, "Vines grip every foe: -2 to their attacks and their AC for the fight."),
+            perk(4, "wild shape", "shape", 2, "Become a great bear for the fight: +2 AC, 1d10 claws, +2 damage, and 5 + 2 per level extra HP."),
+            perk(5, "call lightning", "lightning", 3, "Lightning strikes every foe for 1d6 per level."),
+            passive(6, "regrowth", "At the start of each of your turns in a fight, every standing ally heals 2."),
         ]
     }
 }
 
-/// The perk named `name` if this hero's class has it, at any level.
-pub fn find_perk(c: Class, name: str) -> Option<Perk> {
+/// The perk a command word names for this class: its key, its full name, or the start of its name.
+pub fn find_perk(c: Class, word: str) -> Option<Perk> {
+    if word.is_empty() { return .None }
     for p in perks(c) {
-        if p.name == name { return .Some(p.clone()) }
+        if p.name == word || (p.key == word && !p.key.is_empty()) { return .Some(p.clone()) }
+    }
+    if word.len() >= 3 {
+        for p in perks(c) {
+            if p.cost >= 0 && p.name.starts_with(word) { return .Some(p.clone()) }
+        }
     }
     .None
 }
 
-pub fn Hero.has(h: Hero, name: str) -> bool {
-    if find_perk(h.class, name) is .Some(p) { h.level >= p.level } else { false }
+/// Whether any class has a power this command word names.
+pub fn any_power(word: str) -> bool {
+    for c in CLASSES {
+        if find_perk(c, word) is .Some(p) {
+            if p.cost >= 0 { return true }
+        }
+    }
+    false
 }
 
-/// Points a power costs this hero; missile is free once a wizard masters it.
+pub fn Hero.has(h: Hero, name: str) -> bool {
+    for p in perks(h.class) {
+        if p.name == name { return h.level >= p.level }
+    }
+    false
+}
+
+/// Points a power costs this hero; magic missile is free once a wizard masters it.
 pub fn Hero.cost_of(h: Hero, name: str) -> i64 {
-    if name == "missile" && h.has("spell mastery") { return 0 }
+    if name == "magic missile" && h.has("spell mastery") { return 0 }
     if find_perk(h.class, name) is .Some(p) { p.cost } else { 0 }
 }
 
@@ -116,12 +226,103 @@ pub fn modifier(score: i64) -> i64 {
     score / 2 - 5
 }
 
+// ---------------------------------------------------------------- races
+
+pub fn race_name(r: Race) -> str {
+    match r {
+        .Human => "human"
+        .Elf => "elf"
+        .Dwarf => "dwarf"
+        .Halfling => "halfling"
+        .HalfOrc => "half-orc"
+        .Gnome => "gnome"
+        .HalfElf => "half-elf"
+    }
+}
+
+/// Bonuses to STR DEX CON INT WIS CHA.
+pub fn race_bonus(r: Race) -> [i64; 6] {
+    match r {
+        .Human => [1, 1, 1, 1, 1, 1]
+        .Elf => [0, 2, 0, 1, 0, 0]
+        .Dwarf => [0, 0, 2, 0, 1, 0]
+        .Halfling => [0, 2, 0, 0, 0, 1]
+        .HalfOrc => [2, 0, 1, 0, 0, 0]
+        .Gnome => [0, 0, 1, 2, 0, 0]
+        .HalfElf => [0, 1, 1, 0, 0, 2]
+    }
+}
+
+pub fn race_trait(r: Race) -> str {
+    match r {
+        .Human => "Resourceful: +1 power point."
+        .Elf => "Keen senses: can search for traps (+2), and +1 to Will saves."
+        .Dwarf => "Dwarven resilience: +2 to Fortitude saves and +1 HP per level."
+        .Halfling => "Lucky: an attack roll of natural 1 is rolled again."
+        .HalfOrc => "Relentless endurance: once per rest, drop to 1 HP instead of falling. Savage attacks: crits roll one more die."
+        .Gnome => "Gnome cunning: +2 to Will and +1 to Reflex saves."
+        .HalfElf => "Versatile: +1 to all saves."
+    }
+}
+
+pub fn parse_race(s: str) -> Option<Race> {
+    match s {
+        "1" | "human" => .Some(.Human)
+        "2" | "elf" => .Some(.Elf)
+        "3" | "dwarf" => .Some(.Dwarf)
+        "4" | "halfling" => .Some(.Halfling)
+        "5" | "half-orc" | "halforc" | "orc" => .Some(.HalfOrc)
+        "6" | "gnome" => .Some(.Gnome)
+        "7" | "half-elf" | "halfelf" => .Some(.HalfElf)
+        _ => .None
+    }
+}
+
+/// The race that suits a class best, for quick-start companies.
+pub fn suggested_race(c: Class) -> Race {
+    match c {
+        .Fighter => .Human
+        .Cleric => .Dwarf
+        .Rogue => .Halfling
+        .Wizard => .Gnome
+        .Barbarian => .HalfOrc
+        .Paladin => .HalfElf
+        .Ranger => .Elf
+        .Monk => .Human
+        .Bard => .HalfElf
+        .Druid => .Dwarf
+    }
+}
+
+// ---------------------------------------------------------------- classes
+
 pub fn class_name(c: Class) -> str {
     match c {
         .Fighter => "fighter"
         .Cleric => "cleric"
         .Rogue => "rogue"
         .Wizard => "wizard"
+        .Barbarian => "barbarian"
+        .Paladin => "paladin"
+        .Ranger => "ranger"
+        .Monk => "monk"
+        .Bard => "bard"
+        .Druid => "druid"
+    }
+}
+
+pub fn class_blurb(c: Class) -> str {
+    match c {
+        .Fighter => "d10, heavy armor, longsword. Extra attacks, cleave, guard."
+        .Cleric => "d8, mail, mace. Heals, blesses, turns the undead, raises the fallen."
+        .Rogue => "d6, leather, rapier. Sneak attacks, traps, evasion."
+        .Wizard => "d4, robes, staff. Fire bolt at will; magic missile, fireball, haste."
+        .Barbarian => "d12, no armor, greataxe. Rage turns aside a third of every blow; reckless attacks."
+        .Paladin => "d10, heavy armor, longsword. Divine smite, lay on hands, a protective aura."
+        .Ranger => "d10, leathers, longbow. Hunter's mark, volleys, keen aim."
+        .Monk => "d8, no armor, bare hands. Flurries, stunning strikes, evasion."
+        .Bard => "d8, leather, rapier. Inspiration, healing words, cutting mockery."
+        .Druid => "d8, hides, club. Thorns and lightning, entangling vines, bear form."
     }
 }
 
@@ -131,14 +332,21 @@ pub fn parse_class(s: str) -> Option<Class> {
         "2" | "cleric" | "c" => .Some(.Cleric)
         "3" | "rogue" | "r" => .Some(.Rogue)
         "4" | "wizard" | "w" => .Some(.Wizard)
+        "5" | "barbarian" | "b" => .Some(.Barbarian)
+        "6" | "paladin" | "p" => .Some(.Paladin)
+        "7" | "ranger" => .Some(.Ranger)
+        "8" | "monk" | "m" => .Some(.Monk)
+        "9" | "bard" => .Some(.Bard)
+        "10" | "druid" | "d" => .Some(.Druid)
         _ => .None
     }
 }
 
 pub fn hit_die(c: Class) -> i64 {
     match c {
-        .Fighter => 10
-        .Cleric => 8
+        .Barbarian => 12
+        .Fighter | .Paladin | .Ranger => 10
+        .Cleric | .Monk | .Bard | .Druid => 8
         .Rogue => 6
         .Wizard => 4
     }
@@ -146,29 +354,48 @@ pub fn hit_die(c: Class) -> i64 {
 
 pub fn weapon_name(c: Class) -> str {
     match c {
-        .Fighter => "longsword"
+        .Fighter | .Paladin => "longsword"
         .Cleric => "heavy mace"
-        .Rogue => "rapier"
+        .Rogue | .Bard => "rapier"
         .Wizard => "quarterstaff"
+        .Barbarian => "greataxe"
+        .Ranger => "longbow"
+        .Monk => "bare hands"
+        .Druid => "club"
     }
 }
 
 pub fn weapon_die(c: Class) -> i64 {
     match c {
-        .Fighter => 8
-        .Cleric => 8
-        .Rogue => 6
-        .Wizard => 6
+        .Barbarian => 12
+        .Fighter | .Paladin | .Cleric | .Ranger => 8
+        .Rogue | .Bard | .Wizard | .Monk | .Druid => 6
     }
 }
 
 /// How strongly foes favor this hero as a target: the front line draws the blows.
 pub fn threat(c: Class) -> i64 {
     match c {
-        .Fighter => 4
-        .Cleric => 3
-        .Rogue => 2
+        .Fighter | .Barbarian | .Paladin => 4
+        .Cleric | .Druid | .Monk => 3
+        .Rogue | .Ranger | .Bard => 2
         .Wizard => 1
+    }
+}
+
+/// Which abilities a class wants highest, as slots 0 STR .. 5 CHA.
+pub fn priority(c: Class) -> [u64; 6] {
+    match c {
+        .Fighter => [0, 2, 1, 4, 5, 3]
+        .Cleric => [4, 2, 0, 5, 1, 3]
+        .Rogue => [1, 3, 2, 0, 5, 4]
+        .Wizard => [3, 1, 2, 4, 5, 0]
+        .Barbarian => [0, 2, 1, 4, 5, 3]
+        .Paladin => [0, 5, 2, 4, 1, 3]
+        .Ranger => [1, 4, 2, 0, 3, 5]
+        .Monk => [1, 4, 2, 0, 3, 5]
+        .Bard => [5, 1, 2, 3, 4, 0]
+        .Druid => [4, 2, 1, 3, 5, 0]
     }
 }
 
@@ -184,79 +411,140 @@ pub fn next_level_xp(level: i64) -> i64 {
     }
 }
 
+// ---------------------------------------------------------------- scores and derived numbers
+
+pub fn Hero.score(h: Hero, slot: u64) -> i64 {
+    match slot {
+        0 => h.st
+        1 => h.dx
+        2 => h.cn
+        3 => h.it
+        4 => h.wi
+        _ => h.ch
+    }
+}
+
+pub fn Hero.set_score(mut h: Hero, slot: u64, v: i64) {
+    match slot {
+        0 => h.st = v
+        1 => h.dx = v
+        2 => h.cn = v
+        3 => h.it = v
+        4 => h.wi = v
+        _ => h.ch = v
+    }
+}
+
 pub fn Hero.able(h: Hero) -> bool {
     !h.dead && h.hp > 0
 }
 
 pub fn Hero.base_attack(h: Hero) -> i64 {
     match h.class {
-        .Fighter => h.level
-        .Cleric => h.level * 3 / 4
-        .Rogue => h.level * 3 / 4
+        .Fighter | .Barbarian | .Paladin | .Ranger => h.level
+        .Cleric | .Rogue | .Monk | .Bard | .Druid => h.level * 3 / 4
         .Wizard => h.level / 2
     }
 }
 
-/// Rogues fight with finesse; everyone else swings with strength.
+/// Finesse classes fight with DEX; everyone else with STR. A druid in bear form hits harder.
 pub fn Hero.attack_mod(h: Hero) -> i64 {
-    if h.class == .Rogue { modifier(h.dx) } else { modifier(h.st) }
+    match h.class {
+        .Rogue | .Ranger | .Monk | .Bard => modifier(h.dx)
+        _ => if h.beast { modifier(h.st) + 2 } else { modifier(h.st) }
+    }
 }
 
 pub fn Hero.max_uses(h: Hero) -> i64 {
-    match h.class {
-        .Fighter => 1 + h.level / 2
-        .Cleric => 2 + h.level
+    let n: i64 = match h.class {
+        .Fighter | .Barbarian | .Ranger => 1 + h.level / 2
         .Rogue => 2 + h.level / 2
+        .Paladin | .Monk => 1 + h.level
+        .Cleric | .Bard | .Druid => 2 + h.level
         .Wizard => 3 + h.level
-    } + h.gear.power
+    }
+    if h.race == .Human { n += 1 }
+    n + h.gear.power
 }
 
-/// Armor class before party gear and stances.
+/// Armor class before party-wide effects.
 pub fn Hero.base_ac(h: Hero) -> i64 {
-    let base: i64 = match h.class {
-        .Fighter => 16
-        .Cleric => 15
-        .Rogue => 14
-        .Wizard => 12
+    let ac: i64 = match h.class {
+        .Monk => 10 + modifier(h.dx) + std.num.max(modifier(h.wi), 0)
+        .Barbarian => 10 + std.num.min(modifier(h.dx), 2) + std.num.max(modifier(h.cn), 0)
+        .Fighter | .Paladin => 16 + std.num.min(modifier(h.dx), 1)
+        .Cleric => 15 + std.num.min(modifier(h.dx), 1)
+        .Druid => 13 + std.num.min(modifier(h.dx), 2)
+        .Ranger => 13 + std.num.min(modifier(h.dx), 3)
+        .Rogue => 14 + std.num.min(modifier(h.dx), 4)
+        .Bard => 13 + std.num.min(modifier(h.dx), 4)
+        .Wizard => 12 + std.num.min(modifier(h.dx), 4)
     }
-    let cap: i64 = match h.class {
-        .Fighter => 1
-        .Cleric => 1
-        .Rogue => 4
-        .Wizard => 4
-    }
-    let ac = base + std.num.min(modifier(h.dx), cap) + h.gear.ac
+    ac += h.gear.ac
     if h.has("uncanny dodge") { ac += 2 }
     if h.has("arcane ward") { ac += 2 }
+    if h.has("barkskin") { ac += 2 }
     if h.defending { ac += 4 }
     if h.guarding { ac += 2 }
+    if h.reckless { ac -= 4 }
+    if h.beast { ac += 2 }
     ac
 }
 
-priv fn good_save(level: i64) -> i64 {
-    2 + level / 2
+priv fn save_base(good: bool, level: i64) -> i64 {
+    if good { 2 + level / 2 } else { level / 3 }
 }
 
-priv fn poor_save(level: i64) -> i64 {
-    level / 3
+/// Bonuses that apply to every save.
+priv fn Hero.all_saves(h: Hero) -> i64 {
+    let b = h.gear.save
+    if h.has("divine grace") { b += 2 }
+    if h.has("jack of all trades") { b += 1 }
+    if h.race == .HalfElf { b += 1 }
+    b
 }
 
 pub fn Hero.reflex(h: Hero) -> i64 {
-    let base = if h.class == .Rogue { good_save(h.level) } else { poor_save(h.level) }
-    let sense: i64 = if h.has("trap sense") { 1 } else { 0 }
-    base + modifier(h.dx) + sense + h.gear.save
+    let good = match h.class {
+        .Rogue | .Monk | .Ranger | .Bard => true
+        _ => false
+    }
+    let b = save_base(good, h.level) + modifier(h.dx) + h.all_saves()
+    if h.has("trap sense") { b += 1 }
+    if h.has("danger sense") { b += 3 }
+    if h.has("favored terrain") { b += 1 }
+    if h.race == .Gnome { b += 1 }
+    b
 }
 
 pub fn Hero.fortitude(h: Hero) -> i64 {
-    let good = h.class == .Fighter || h.class == .Cleric
-    let base = if good { good_save(h.level) } else { poor_save(h.level) }
-    base + modifier(h.cn) + h.gear.save
+    let good = match h.class {
+        .Fighter | .Cleric | .Barbarian | .Paladin | .Ranger | .Monk | .Druid => true
+        _ => false
+    }
+    let b = save_base(good, h.level) + modifier(h.cn) + h.all_saves()
+    if h.race == .Dwarf { b += 2 }
+    b
 }
 
 pub fn Hero.will(h: Hero) -> i64 {
-    let good = h.class == .Cleric || h.class == .Wizard
-    let base = if good { good_save(h.level) } else { poor_save(h.level) }
-    base + modifier(h.wi) + h.gear.save
+    let good = match h.class {
+        .Cleric | .Wizard | .Paladin | .Monk | .Bard | .Druid => true
+        _ => false
+    }
+    let b = save_base(good, h.level) + modifier(h.wi) + h.all_saves()
+    if h.race == .Elf { b += 1 }
+    if h.race == .Gnome { b += 2 }
+    b
+}
+
+/// A bonus to find traps, if this hero can search at all.
+pub fn Hero.search(h: Hero) -> Option<i64> {
+    let base = h.level + modifier(h.it)
+    if h.has("trap sense") { return .Some(base + 4) }
+    if h.race == .Elf { return .Some(base + 2) }
+    if h.has("jack of all trades") { return .Some(base) }
+    .None
 }
 
 pub fn Hero.sneak_dice(h: Hero) -> i64 {
@@ -265,44 +553,43 @@ pub fn Hero.sneak_dice(h: Hero) -> i64 {
 }
 
 pub fn Hero.missile_bolts(h: Hero) -> i64 {
-    2 + (h.level - 1) / 2 + h.gear.bolts
+    3 + (h.level - 1) / 2 + h.gear.bolts
 }
 
-/// Roll 4d6-drop-lowest six times and put the best scores where the class needs them.
-pub fn roll_hero(mut r: Rng, name: str, c: Class) -> Hero {
-    let scores: Vec<i64> = []
-    for _ in 0..6 {
-        scores.push(r.ability())
-    }
-    scores.sort()
-    scores.reverse()
-    // Priority order of ability slots: 0 st, 1 dx, 2 cn, 3 it, 4 wi, 5 ch.
-    let order: Vec<u64> = match c {
-        .Fighter => [0, 2, 1, 4, 5, 3]
-        .Cleric => [4, 2, 0, 5, 1, 3]
-        .Rogue => [1, 3, 2, 0, 5, 4]
-        .Wizard => [3, 1, 2, 4, 5, 0]
-    }
-    let h = Hero { name: name.clone(), class: c }
+/// HP gained per level beyond the hit die.
+pub fn Hero.hp_bonus(h: Hero) -> i64 {
+    let b = modifier(h.cn)
+    if h.race == .Dwarf { b += 1 }
+    b
+}
+
+/// Build a level-1 hero from base scores (before racial bonuses), applying the race.
+pub fn make_hero(name: str, race: Race, c: Class, base: Vec<i64>) -> Hero {
+    let h = Hero { name: name.clone(), race, class: c }
+    let bonus = race_bonus(race)
     for i in 0..6u64 {
-        let v = scores[i]
-        match order[i] {
-            0 => h.st = v
-            1 => h.dx = v
-            2 => h.cn = v
-            3 => h.it = v
-            4 => h.wi = v
-            _ => h.ch = v
-        }
+        h.set_score(i, base[i] + bonus[i])
     }
-    h.max_hp = std.num.max(hit_die(c) + modifier(h.cn), 1) + HERO_HP
+    h.max_hp = std.num.max(hit_die(c) + h.hp_bonus(), 1) + HERO_HP
     h.hp = h.max_hp
     h.uses = h.max_uses()
     h
 }
 
+/// Lay six scores into ability slots in the class's priority order.
+pub fn by_priority(c: Class, scores: Vec<i64>) -> Vec<i64> {
+    let sorted = scores.clone()
+    sorted.sort()
+    let order = priority(c)
+    let out: Vec<i64> = Vec.filled(6, 8)
+    for i in 0..6u64 {
+        out[order[i]] = sorted[5 - i]
+    }
+    out
+}
+
 test "every class gains something at every level" {
-    for c in [Class.Fighter, Class.Cleric, Class.Rogue, Class.Wizard] {
+    for c in CLASSES {
         for lv in 1..=MAX_LEVEL {
             let found = false
             for p in perks(c) {
@@ -313,14 +600,33 @@ test "every class gains something at every level" {
     }
 }
 
+test "every power has a command word that finds it" {
+    let checked: i64 = 0
+    for c in CLASSES {
+        for p in perks(c) {
+            if p.cost >= 0 {
+                assert !p.key.is_empty()
+                let .Some(q) = find_perk(c, p.key) else {
+                    assert false
+                    return
+                }
+                assert q.name == p.name
+                assert any_power(p.key)
+                checked += 1
+            }
+        }
+    }
+    assert checked == 34
+}
+
 test "perks unlock with level" {
     let h = Hero { name: "t", class: .Wizard }
-    assert h.has("missile") && !h.has("fireball")
+    assert h.has("magic missile") && !h.has("fireball")
     h.level = 3
     assert h.has("fireball") && !h.has("haste")
-    assert h.cost_of("missile") == 1
+    assert h.cost_of("magic missile") == 1
     h.level = 6
-    assert h.cost_of("missile") == 0
+    assert h.cost_of("magic missile") == 0
     assert !h.has("surge")
 }
 
@@ -333,11 +639,15 @@ test "ability modifiers follow the d20 table" {
     assert modifier(18) == 4
 }
 
-test "rolled scores fall where the class needs them" {
-    let r = Rng.seeded(5)
-    let f = roll_hero(mut r, "a", .Fighter)
-    assert f.st >= f.dx && f.st >= f.cn && f.st >= f.it && f.st >= f.wi && f.st >= f.ch
-    let w = roll_hero(mut r, "b", .Wizard)
-    assert w.it >= w.st && w.it >= w.dx && w.it >= w.wi
-    assert w.hp == w.max_hp && w.uses == w.max_uses()
+test "racial bonuses land on the right scores" {
+    let h = make_hero("a", .HalfOrc, .Barbarian, [15, 14, 13, 12, 10, 8])
+    assert h.st == 17 && h.cn == 14 && h.dx == 14
+    let e = make_hero("b", .Human, .Wizard, [8, 14, 13, 15, 12, 10])
+    assert e.st == 9 && e.it == 16 && e.ch == 11
+    assert e.max_uses() == 3 + 1 + 1
+}
+
+test "standard scores go where the class needs them" {
+    let s = by_priority(.Bard, [8, 10, 12, 13, 14, 15])
+    assert s[5] == 15 && s[1] == 14 && s[0] == 8
 }

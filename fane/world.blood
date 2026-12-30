@@ -19,6 +19,18 @@ pub enum Loot {
     Sigil(u64)
 }
 
+/// A foe's special attack, with its save DC.
+@derive(Copy, Eq)
+pub enum Gift {
+    Plain
+    /// Half the time, a spell of dread instead of a blow: Will save or lose a turn.
+    Dread(i64)
+    /// A hit drags the hero under: Fortitude save or 1d6 more.
+    Drown(i64)
+    /// A hit crushes: Fortitude save or 1d8 more.
+    Crush(i64)
+}
+
 pub struct Exit {
     dir: str
     to: u64
@@ -65,6 +77,12 @@ pub struct Foe {
     /// Percent chance to drop an item when slain, and the tier of that item.
     loot: i64 = 12
     tier: i64 = 1
+    gift: Gift = .Plain
+    /// Hunter's mark, cutting words (attack penalty), entangle, and a lost next turn.
+    marked: bool = false
+    mocked: i64 = 0
+    tangled: bool = false
+    stunned: bool = false
 }
 
 pub const GREEN: u64 = 0
@@ -91,8 +109,8 @@ priv fn locked(dir: str, to: u64, need: Need) -> Exit {
 }
 
 /// Difficulty dials applied to every foe: hit points in percent, and a flat bonus to attack and damage.
-pub const FOE_HP_PERCENT: i64 = 175
-pub const FOE_EDGE: i64 = 1
+pub const FOE_HP_PERCENT: i64 = 200
+pub const FOE_EDGE: i64 = 2
 
 pub fn foe(name: str, room: u64, hp: i64, ac: i64, atk: i64, dn: i64, dd: i64, db: i64, xp: i64, gold: i64) -> Foe {
     let tough = hp * FOE_HP_PERCENT / 100
@@ -221,6 +239,12 @@ priv fn add(mut f: Vec<Foe>, n: u64, proto: Foe) {
     }
 }
 
+priv fn gifted(move f: Foe, gift: Gift) -> Foe {
+    let u = f
+    u.gift = gift
+    u
+}
+
 priv fn undead(move f: Foe) -> Foe {
     let u = f
     u.undead = true
@@ -237,15 +261,15 @@ pub fn make_foes() -> Vec<Foe> {
     add(mut f, 2, foe("mire toad", MIRE, 16, 11, 3, 1, 8, 1, 30, 0))
     f.push(foe("marsh-light", MIRE, 10, 17, 4, 1, 6, 0, 40, 0))
     add(mut f, 3, foe("cult warden", GATE, 14, 14, 3, 1, 8, 1, 35, 8))
-    add(mut f, 4, foe("acolyte of the Four", NAVE, 10, 12, 2, 1, 6, 0, 20, 6))
+    add(mut f, 4, gifted(foe("acolyte of the Four", NAVE, 10, 12, 2, 1, 6, 0, 20, 6), .Dread(11)))
     f.push(leader(foe("temple guardian", NAVE, 26, 15, 4, 1, 10, 2, 60, 0), 2))
     add(mut f, 2, foe("cinder hound", EMBER, 18, 14, 4, 1, 8, 2, 50, 0))
-    f.push(leader(foe("Ulda, priest of Ember", EMBER, 30, 14, 5, 1, 8, 3, 80, 20), 3))
-    add(mut f, 3, undead(foe("drowned thrall", TIDE, 18, 11, 3, 1, 6, 2, 35, 0)))
-    f.push(leader(foe("Morvane, priest of the Tide", TIDE, 30, 14, 5, 1, 8, 3, 80, 20), 3))
+    f.push(leader(gifted(foe("Ulda, priest of Ember", EMBER, 30, 14, 5, 1, 8, 3, 80, 20), .Dread(14)), 3))
+    add(mut f, 3, gifted(undead(foe("drowned thrall", TIDE, 18, 11, 3, 1, 6, 2, 35, 0)), .Drown(12)))
+    f.push(leader(gifted(foe("Morvane, priest of the Tide", TIDE, 30, 14, 5, 1, 8, 3, 80, 20), .Dread(14)), 3))
     add(mut f, 2, foe("shrieking gale-wisp", GALE, 16, 16, 5, 1, 6, 1, 50, 0))
-    f.push(leader(foe("Ithren, priest of the Gale", GALE, 30, 14, 5, 1, 8, 3, 80, 20), 3))
-    add(mut f, 2, leader(foe("stone-bound brute", STONE, 40, 15, 6, 1, 10, 3, 100, 0), 3))
+    f.push(leader(gifted(foe("Ithren, priest of the Gale", GALE, 30, 14, 5, 1, 8, 3, 80, 20), .Dread(14)), 3))
+    add(mut f, 2, leader(gifted(foe("stone-bound brute", STONE, 40, 15, 6, 1, 10, 3, 100, 0), .Crush(14)), 3))
     let boss = foe("Sereth, Voice of the Four Thrones", UNDERCROFT, 170, 18, 9, 1, 10, 5, 500, 150)
     boss.boss = true
     boss.loot = 100

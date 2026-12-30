@@ -1,0 +1,364 @@
+/// Building the company: race, class, ability scores (rolled, point buy or the standard array) and a name for each hero.
+namespace fane
+
+@derive(Copy, Eq)
+pub enum Stage {
+    Race
+    Class
+    Method
+    Scores
+    Name
+}
+
+@derive(Copy, Eq)
+pub enum Method {
+    Roll
+    Buy
+    Array
+}
+
+/// The hero being built.
+pub struct Draft {
+    stage: Stage = .Race
+    race: Race = .Human
+    class: Class = .Fighter
+    method: Method = .Array
+    /// The six numbers to assign: rolled, or the standard array.
+    pool: Vec<i64> = []
+    /// Base scores in STR DEX CON INT WIS CHA order, before racial bonuses.
+    scores: Vec<i64> = []
+    rerolls: i64 = 2
+}
+
+pub const STANDARD_ARRAY: [i64; 6] = [15, 14, 13, 12, 10, 8]
+pub const POINT_BUDGET: i64 = 27
+pub const QUICK_LINEUP: [Class; 4] = [Class.Fighter, Class.Cleric, Class.Rogue, Class.Wizard]
+
+/// Point-buy cost of one score, or -1 if the score cannot be bought.
+pub fn buy_cost(score: i64) -> i64 {
+    match score {
+        8 => 0
+        9 => 1
+        10 => 2
+        11 => 3
+        12 => 4
+        13 => 5
+        14 => 7
+        15 => 9
+        _ => -1
+    }
+}
+
+priv fn array_vec() -> Vec<i64> {
+    let v: Vec<i64> = []
+    for n in STANDARD_ARRAY { v.push(n) }
+    v
+}
+
+/// Whether `a` and `b` hold the same numbers in any order.
+pub fn same_numbers(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false }
+    let x = a.clone()
+    let y = b.clone()
+    x.sort()
+    y.sort()
+    for i in 0..x.len() {
+        if x[i] != y[i] { return false }
+    }
+    true
+}
+
+priv fn show_numbers(v: Vec<i64>) -> str {
+    let parts: Vec<str> = []
+    for n in v { parts.push("$n") }
+    std.text.join(parts, " ")
+}
+
+/// "STR 16 (+3)" for each ability, with racial bonuses applied.
+pub fn score_line(race: Race, base: Vec<i64>) -> str {
+    let bonus = race_bonus(race)
+    let parts: Vec<str> = []
+    for i in 0..6u64 {
+        let total = base[i] + bonus[i]
+        let m = modifier(total)
+        let sign = if m >= 0 { "+" } else { "" }
+        let from = if bonus[i] > 0 { "*" } else { "" }
+        parts.push("${ABILITIES[i]} $total$from ($sign$m)")
+    }
+    std.text.join(parts, "  ")
+}
+
+/// 4d6, drop the lowest, six times.
+pub fn roll_pool(mut r: Rng) -> Vec<i64> {
+    let v: Vec<i64> = []
+    for _ in 0..6 { v.push(r.ability()) }
+    v
+}
+
+pub fn quick_hero(name: str, c: Class) -> Hero {
+    make_hero(name, suggested_race(c), c, by_priority(c, array_vec()))
+}
+
+pub fn Game.ask_race(mut g: Game) {
+    let n = g.heroes.len() + 1
+    g.say("")
+    g.say("== Hero $n of 4: choose a race ==")
+    for i in 0..RACES.len() {
+        let r = RACES[i]
+        let b = race_bonus(r)
+        let parts: Vec<str> = []
+        for k in 0..6u64 {
+            if b[k] > 0 { parts.push("${ABILITIES[k]} +${b[k]}") }
+        }
+        g.say("  ${i + 1}) ${race_name(r)}: ${std.text.join(parts, ", ")}. ${race_trait(r)}")
+    }
+    g.say("Type a number or a name. (quick fills the remaining places with ready-made heroes.)")
+}
+
+pub fn Game.ask_class(mut g: Game) {
+    g.say("")
+    g.say("== Choose a class for your ${race_name(g.draft.race)} ==")
+    for i in 0..CLASSES.len() {
+        let c = CLASSES[i]
+        g.say("  ${i + 1}) ${class_name(c)}: ${class_blurb(c)}")
+    }
+    g.say("Type a number or a name. (powers <class> lists what a class learns.)")
+}
+
+pub fn Game.ask_method(mut g: Game) {
+    g.say("")
+    g.say("== Ability scores for your ${race_name(g.draft.race)} ${class_name(g.draft.class)} ==")
+    g.say("  1) roll    4d6, drop the lowest die, six times; assign them as you like (two rerolls)")
+    g.say("  2) buy     point buy: 27 points, every score from 8 to 15")
+    g.say("  3) array   the standard array: 15 14 13 12 10 8")
+}
+
+pub fn Game.ask_scores(mut g: Game) {
+    let d = g.draft.clone()
+    let order = priority(d.class)
+    let wants: Vec<str> = []
+    for i in 0..3u64 { wants.push(ABILITIES[order[i]].clone()) }
+    let hint = "A ${class_name(d.class)} wants ${std.text.join(wants, ", ")} highest."
+    match d.method {
+        .Buy => {
+            g.say("Point buy. Costs: 8=0 9=1 10=2 11=3 12=4 13=5 14=7 15=9. You have $POINT_BUDGET points.")
+            g.say("Type six scores in the order STR DEX CON INT WIS CHA, e.g. 15 14 13 12 10 8, or auto. $hint")
+        }
+        .Roll => {
+            let again = if d.rerolls > 0 { ", reroll (${d.rerolls} left)" } else { "" }
+            g.say("You rolled: ${show_numbers(d.pool)}   (total ${sum(d.pool)})")
+            g.say("Assign them in the order STR DEX CON INT WIS CHA, e.g. ${show_numbers(sorted_down(d.pool))}, or auto$again. $hint")
+        }
+        .Array => {
+            g.say("Assign 15 14 13 12 10 8 in the order STR DEX CON INT WIS CHA, or type auto. $hint")
+        }
+    }
+}
+
+priv fn sum(v: Vec<i64>) -> i64 {
+    let t: i64 = 0
+    for n in v { t += n }
+    t
+}
+
+priv fn sorted_down(v: Vec<i64>) -> Vec<i64> {
+    let s = v.clone()
+    s.sort()
+    let out: Vec<i64> = []
+    for i in 0..s.len() { out.push(s[s.len() - 1 - i]) }
+    out
+}
+
+pub fn Game.ask_name(mut g: Game) {
+    let d = g.draft.clone()
+    let n = g.heroes.len()
+    g.say("Scores with racial bonuses (*): ${score_line(d.race, d.scores)}")
+    g.say("Name your ${race_name(d.race)} ${class_name(d.class)}, or press Enter for ${DEFAULT_NAMES[n]}.")
+}
+
+/// One line of input during creation. `raw` keeps the player's capitals for names.
+pub fn Game.create(mut g: Game, input: str, raw: str) {
+    let words = words_of(input)
+    if !words.is_empty() && words[0] == "quick" {
+        g.quick(words)
+        return
+    }
+    if !words.is_empty() && (words[0] == "powers" || words[0] == "abilities") {
+        g.powers(words)
+        return
+    }
+    match g.draft.stage {
+        .Race => {
+            let .Some(r) = parse_race(input) else {
+                g.say("\"$input\" is not a race. Type 1-7 or a name such as dwarf.")
+                return
+            }
+            g.draft.race = r
+            g.draft.stage = .Class
+            g.say("A ${race_name(r)}. ${race_trait(r)}")
+            g.ask_class()
+        }
+        .Class => {
+            let .Some(c) = parse_class(input) else {
+                g.say("\"$input\" is not a class. Type 1-10 or a name such as paladin.")
+                return
+            }
+            g.draft.class = c
+            g.draft.stage = .Method
+            g.ask_method()
+        }
+        .Method => {
+            match input {
+                "1" | "roll" | "4d6" | "dice" => {
+                    g.draft.method = .Roll
+                    g.draft.pool = roll_pool(mut g.rng)
+                }
+                "2" | "buy" | "point buy" | "points" | "point" => g.draft.method = .Buy
+                "3" | "array" | "standard" | "standard array" => {
+                    g.draft.method = .Array
+                    g.draft.pool = array_vec()
+                }
+                _ => {
+                    g.say("Choose roll, buy or array (1-3).")
+                    return
+                }
+            }
+            g.draft.stage = .Scores
+            g.ask_scores()
+        }
+        .Scores => g.assign(words)
+        .Name => {
+            let n = g.heroes.len()
+            let name = if raw.is_empty() { DEFAULT_NAMES[n].clone() } else { raw.clone() }
+            let d = g.draft.clone()
+            let h = make_hero(name, d.race, d.class, d.scores)
+            g.say("${h.name} the ${race_name(d.race)} ${class_name(d.class)} joins the company: ${h.max_hp} HP, AC ${h.base_ac()}.")
+            g.heroes.push(h)
+            g.draft = Draft {}
+            if g.heroes.len() == 4 {
+                g.begin()
+            } else {
+                g.ask_race()
+            }
+        }
+    }
+}
+
+/// The scores step: auto, reroll, or six numbers.
+pub fn Game.assign(mut g: Game, words: Vec<str>) {
+    let d = g.draft.clone()
+    if words.len() == 1 && words[0] == "reroll" {
+        if d.method != .Roll {
+            g.say("Only rolled scores can be rerolled.")
+            return
+        }
+        if d.rerolls <= 0 {
+            g.say("No rerolls left; assign these.")
+            return
+        }
+        g.draft.rerolls -= 1
+        g.draft.pool = roll_pool(mut g.rng)
+        g.ask_scores()
+        return
+    }
+    if words.len() == 1 && words[0] == "auto" {
+        let pool: Vec<i64> = if d.method == .Buy { [15, 15, 13, 12, 8, 8] } else { d.pool.clone() }
+        g.draft.scores = by_priority(d.class, pool)
+        g.draft.stage = .Name
+        g.ask_name()
+        return
+    }
+    let nums: Vec<i64> = []
+    for w in words {
+        let parsed: Option<u64> = try std.num.parse_u64(w)
+        let .Some(n) = parsed else {
+            g.say("\"$w\" is not a score. Type six numbers, or auto.")
+            return
+        }
+        nums.push(n.to_i64())
+    }
+    if nums.len() != 6 {
+        g.say("Give exactly six scores, STR DEX CON INT WIS CHA. You gave ${nums.len()}.")
+        return
+    }
+    if d.method == .Buy {
+        let spent: i64 = 0
+        for n in nums {
+            let c = buy_cost(n)
+            if c < 0 {
+                g.say("Point buy scores run from 8 to 15; $n is out of range.")
+                return
+            }
+            spent += c
+        }
+        if spent > POINT_BUDGET {
+            g.say("Those cost $spent points; you have $POINT_BUDGET.")
+            return
+        }
+        let left = POINT_BUDGET - spent
+        if left > 0 { g.say("($left point${if left == 1 { "" } else { "s" }} left unspent.)") }
+    } else if !same_numbers(nums, d.pool) {
+        g.say("Use exactly these numbers: ${show_numbers(d.pool)}.")
+        return
+    }
+    g.draft.scores = nums
+    g.draft.stage = .Name
+    g.ask_name()
+}
+
+/// Fill the remaining places with ready-made heroes: the class's favored race and the standard array.
+pub fn Game.quick(mut g: Game, words: Vec<str>) {
+    let left = 4 - g.heroes.len()
+    let picks: Vec<Class> = []
+    if words.len() > 1 {
+        for k in 1..words.len() {
+            let .Some(c) = parse_class(words[k]) else {
+                g.say("\"${words[k]}\" is not a class.")
+                return
+            }
+            picks.push(c)
+        }
+        if picks.len() != left {
+            g.say("The company needs $left more; you named ${picks.len()}.")
+            return
+        }
+    } else {
+        for k in 0..left { picks.push(QUICK_LINEUP[g.heroes.len() + k]) }
+    }
+    for c in picks {
+        let n = g.heroes.len()
+        g.heroes.push(quick_hero(DEFAULT_NAMES[n], c))
+    }
+    g.draft = Draft {}
+    g.begin()
+}
+
+/// The company is complete: hand out the purse and start in Thornwick.
+pub fn Game.begin(mut g: Game) {
+    g.gold = 40 + g.rng.roll(2, 10)
+    g.potions = 3
+    g.say("")
+    g.say(INTRO)
+    g.sheet()
+    g.say("")
+    g.say("Type help for commands, powers to see what your heroes will learn.")
+    g.say("")
+    g.phase = .Playing
+    g.look()
+}
+
+test "point buy costs follow the table" {
+    assert buy_cost(8) == 0 && buy_cost(13) == 5 && buy_cost(14) == 7 && buy_cost(15) == 9
+    assert buy_cost(16) == -1 && buy_cost(7) == -1
+    let t: i64 = 0
+    for n in STANDARD_ARRAY { t += buy_cost(n) }
+    assert t == POINT_BUDGET
+}
+
+test "same numbers ignores order" {
+    let a: Vec<i64> = [1, 2, 3]
+    let b: Vec<i64> = [3, 1, 2]
+    let c: Vec<i64> = [1, 2, 2]
+    assert same_numbers(a, b)
+    assert !same_numbers(c, a)
+}
