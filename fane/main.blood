@@ -1,0 +1,56 @@
+/// Entry point: read commands from stdin a line at a time and print the game's replies.
+namespace fane
+
+/// `fane --seed N` replays a game; without it the dice are seeded from the clock.
+pub fn seed_from(args: Vec<str>, clock: u64) -> u64 {
+    for i in 0..args.len() {
+        if args[i] == "--seed" && i + 1 < args.len() {
+            return std.num.parse_u64(args[i + 1]) ?? clock
+        }
+    }
+    clock
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Env } {
+    let seed = seed_from(std.os.args(), std.sys.Clock.now())
+    let g = Game.new(seed)
+    try {
+        play(mut g)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+/// Feed each line of stdin to the game until it ends or input runs out.
+pub fn play(mut g: Game) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let opening = std.mem.take(mut g.out)
+    std.sys.Stdio.write_out(opening)?
+    std.sys.Stdio.write_out("> ")?
+    let pending = ""
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0 {
+            if !pending.is_empty() {
+                let reply = g.step(pending)
+                std.sys.Stdio.write_out(reply)?
+            }
+            std.sys.Stdio.write_out("\n")?
+            return
+        }
+        pending.push(std.text.from_utf8_slice(chunk.view_of()) ?? "")
+        while (try pending.find("\n")) is .Ok(i) {
+            let line = pending[0..i].clone()
+            let rest = pending[(i + 1)..pending.len()].clone()
+            pending = rest
+            let reply = g.step(line)
+            std.sys.Stdio.write_out(reply)?
+            if g.is_over() {
+                return
+            }
+            std.sys.Stdio.write_out("> ")?
+        }
+    }
+}

@@ -1,0 +1,230 @@
+/// The map, its monsters and its loot: Thornwick, the toll-keep, the Blackmire and the Fane.
+namespace fane
+
+/// What an exit needs before the hero may use it.
+@derive(Copy, Eq)
+pub enum Need {
+    Free
+    Letter
+    Sigils
+}
+
+/// The one special item a room can hold.
+@derive(Copy, Eq)
+pub enum Loot {
+    Nothing
+    Letter
+    Armor
+    Blade
+    Sigil(u64)
+}
+
+pub struct Exit {
+    dir: str
+    to: u64
+    need: Need = .Free
+}
+
+pub struct Room {
+    name: str
+    desc: str
+    exits: Vec<Exit>
+    gold: i64 = 0
+    potions: i64 = 0
+    loot: Loot = .Nothing
+    /// A Reflex save against `trap_dc` on the first visit; 0 means no trap.
+    trap_dc: i64 = 0
+    trap_n: i64 = 0
+    trap_die: i64 = 0
+    trap_text: str = ""
+    /// Resting here is safe and restores everything.
+    safe: bool = false
+    /// Potions are sold here.
+    shop: bool = false
+    seen: bool = false
+}
+
+pub struct Foe {
+    name: str
+    room: u64
+    hp: i64
+    max_hp: i64
+    ac: i64
+    atk: i64
+    dn: i64
+    dd: i64
+    db: i64
+    xp: i64
+    gold: i64
+    boss: bool = false
+}
+
+pub const GREEN: u64 = 0
+pub const INN: u64 = 1
+pub const CHAPEL: u64 = 2
+pub const ROAD: u64 = 3
+pub const YARD: u64 = 4
+pub const CELLAR: u64 = 5
+pub const MIRE: u64 = 6
+pub const GATE: u64 = 7
+pub const NAVE: u64 = 8
+pub const EMBER: u64 = 9
+pub const TIDE: u64 = 10
+pub const GALE: u64 = 11
+pub const STONE: u64 = 12
+pub const UNDERCROFT: u64 = 13
+
+priv fn ex(dir: str, to: u64) -> Exit {
+    Exit { dir: dir.clone(), to }
+}
+
+priv fn locked(dir: str, to: u64, need: Need) -> Exit {
+    Exit { dir: dir.clone(), to, need }
+}
+
+pub fn foe(name: str, room: u64, hp: i64, ac: i64, atk: i64, dn: i64, dd: i64, db: i64, xp: i64, gold: i64) -> Foe {
+    Foe { name: name.clone(), room, hp, max_hp: hp, ac, atk, dn, dd, db, xp, gold }
+}
+
+pub fn make_rooms() -> Vec<Room> {
+    let rooms: Vec<Room> = []
+    rooms.push(Room {
+        name: "Thornwick Green"
+        desc: "A muddy common ringed by thatched cottages. Smoke rises from the inn to the east; the healer's chapel stands to the west. The north road climbs toward the hills, where travelers have stopped returning."
+        exits: [ex("north", ROAD), ex("east", INN), ex("west", CHAPEL)]
+        safe: true
+    })
+    rooms.push(Room {
+        name: "The Lantern and Ladle"
+        desc: "A low-beamed common room that smells of stew and peat smoke. The innkeeper, Brannoc, keeps a room ready for anyone brave enough to walk the north road. Resting here costs nothing."
+        exits: [ex("west", GREEN)]
+        safe: true
+    })
+    rooms.push(Room {
+        name: "Chapel of the Quiet Hearth"
+        desc: "Mother Ilse tends a single candle beneath a carved hearthstone. Shelves of stoppered vials line the wall: healing draughts, 25 gold each (try: buy potion)."
+        exits: [ex("east", GREEN)]
+        safe: true
+        shop: true
+    })
+    rooms.push(Room {
+        name: "The North Road"
+        desc: "Wheel ruts filled with black water. A cart lies overturned in the ditch, its oxen long gone. Something has been feeding here."
+        exits: [ex("south", GREEN), ex("north", YARD)]
+        gold: 6
+    })
+    rooms.push(Room {
+        name: "Toll-Keep Yard"
+        desc: "A broken tower squats over the old bridge toll. Brigands have strung hides across the gaps in the wall. A trapdoor leads down into the cellar, and a reed-choked track runs east into the Blackmire."
+        exits: [ex("south", ROAD), ex("down", CELLAR), locked("east", MIRE, .Letter)]
+    })
+    rooms.push(Room {
+        name: "Toll-Keep Cellar"
+        desc: "Stolen goods are heaped against damp stone: bolts of cloth, a cask of wine, a strongbox with the lid pried open. A map table holds a letter sealed with a crown split into four."
+        exits: [ex("up", YARD)]
+        gold: 40
+        potions: 1
+        loot: .Letter
+    })
+    rooms.push(Room {
+        name: "The Blackmire"
+        desc: "Duckboards sink beneath your boots. Pale lights drift between the reeds. To the north a hill rises out of the marsh, crowned by a squat building of four colored stones."
+        exits: [ex("west", YARD), ex("north", GATE)]
+        loot: .Armor
+    })
+    rooms.push(Room {
+        name: "Gate of the Fane"
+        desc: "Bronze doors stand ajar beneath a lintel carved with four thrones: one burning, one flooded, one wind-torn, one of bare rock. Fresh offerings rot on the steps."
+        exits: [ex("south", MIRE), ex("north", NAVE)]
+        gold: 12
+    })
+    rooms.push(Room {
+        name: "The Nave of the Four Thrones"
+        desc: "A pillared hall lit by braziers. Chapels open to the west, east and north. In the floor, a round seal of black iron bears four empty sockets, and below it a stair descends into darkness."
+        exits: [ex("south", GATE), ex("west", EMBER), ex("east", TIDE), ex("north", GALE), locked("down", UNDERCROFT, .Sigils)]
+        loot: .Blade
+    })
+    rooms.push(Room {
+        name: "Chapel of the Ember Throne"
+        desc: "The air shimmers with heat. A throne of fused slag sits in a pit of coals, and a red sigil-stone glows on its seat."
+        exits: [ex("east", NAVE)]
+        loot: .Sigil(0)
+        gold: 20
+        trap_dc: 13
+        trap_n: 2
+        trap_die: 6
+        trap_text: "Jets of flame roar from vents in the threshold!"
+    })
+    rooms.push(Room {
+        name: "Chapel of the Tide Throne"
+        desc: "Knee-deep black water fills the chapel. A throne of coral and drowned timber rises from the pool, a blue sigil-stone set in its back."
+        exits: [ex("west", NAVE)]
+        loot: .Sigil(1)
+        potions: 1
+    })
+    rooms.push(Room {
+        name: "Chapel of the Gale Throne"
+        desc: "Wind howls through arrow slits that open onto nothing. A throne of bone and feathers turns slowly on its plinth. A pale sigil-stone hangs above it on a cord. A narrow passage leads north, deeper into the hill."
+        exits: [ex("south", NAVE), ex("north", STONE)]
+        loot: .Sigil(2)
+        gold: 15
+    })
+    rooms.push(Room {
+        name: "Chapel of the Stone Throne"
+        desc: "A cave more than a chapel. The throne is the hill's own bedrock, roughly chiseled, and a brown sigil-stone is pressed into its arm."
+        exits: [ex("south", GALE)]
+        loot: .Sigil(3)
+        potions: 1
+        trap_dc: 12
+        trap_n: 1
+        trap_die: 10
+        trap_text: "The ceiling groans and stones rain down!"
+    })
+    rooms.push(Room {
+        name: "The Undercroft"
+        desc: "Four channels of fire, water, wind and grit spiral toward a dais. Upon it stands Sereth, Voice of the Four Thrones, her robes stitched from the colors of every chapel above."
+        exits: [ex("up", NAVE)]
+    })
+    rooms
+}
+
+pub fn make_foes() -> Vec<Foe> {
+    let f: Vec<Foe> = []
+    f.push(foe("starved wolf", ROAD, 9, 13, 2, 1, 4, 1, 25, 0))
+    f.push(foe("brigand", YARD, 7, 13, 2, 1, 6, 0, 20, 5))
+    f.push(foe("brigand", YARD, 7, 13, 2, 1, 6, 0, 20, 5))
+    f.push(foe("Corwin Halt, brigand captain", CELLAR, 18, 14, 3, 1, 8, 1, 80, 30))
+    f.push(foe("brigand", CELLAR, 7, 13, 2, 1, 6, 0, 20, 5))
+    f.push(foe("mire toad", MIRE, 14, 11, 3, 1, 8, 0, 30, 0))
+    f.push(foe("cult warden", GATE, 11, 14, 3, 1, 8, 0, 35, 8))
+    f.push(foe("cult warden", GATE, 11, 14, 3, 1, 8, 0, 35, 8))
+    f.push(foe("acolyte of the Four", NAVE, 9, 12, 2, 1, 6, 0, 25, 6))
+    f.push(foe("acolyte of the Four", NAVE, 9, 12, 2, 1, 6, 0, 25, 6))
+    f.push(foe("cinder hound", EMBER, 14, 14, 3, 1, 8, 1, 60, 0))
+    f.push(foe("Ulda, priest of Ember", EMBER, 18, 13, 3, 1, 6, 2, 70, 15))
+    f.push(foe("drowned thrall", TIDE, 13, 11, 3, 1, 6, 1, 40, 0))
+    f.push(foe("drowned thrall", TIDE, 13, 11, 3, 1, 6, 1, 40, 0))
+    f.push(foe("Morvane, priest of the Tide", TIDE, 18, 13, 3, 1, 6, 2, 70, 15))
+    f.push(foe("shrieking gale-wisp", GALE, 14, 16, 4, 1, 6, 0, 60, 0))
+    f.push(foe("Ithren, priest of the Gale", GALE, 18, 13, 3, 1, 6, 2, 70, 15))
+    f.push(foe("stone-bound brute", STONE, 28, 15, 5, 1, 10, 2, 100, 0))
+    let boss = foe("Sereth, Voice of the Four Thrones", UNDERCROFT, 40, 16, 6, 1, 10, 2, 300, 100)
+    boss.boss = true
+    f.push(boss)
+    f
+}
+
+/// Used for the cult patrol that can catch a hero resting in the wilds.
+pub fn patrol(room: u64) -> Foe {
+    foe("cult patrol", room, 11, 14, 3, 1, 8, 0, 30, 4)
+}
+
+test "every exit points at a real room" {
+    let rooms = make_rooms()
+    assert rooms.len() == 14
+    for r in rooms {
+        for e in r.exits {
+            assert e.to < rooms.len()
+        }
+    }
+}

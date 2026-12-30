@@ -1,0 +1,922 @@
+/// The rules: character creation, d20 combat, saving throws, levels, and the command parser.
+namespace fane
+
+@derive(Copy, Eq)
+pub enum Class {
+    Fighter
+    Cleric
+    Rogue
+    Wizard
+}
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Naming
+    Choosing
+    Playing
+    Dead
+    Won
+    Quit
+}
+
+pub struct Hero {
+    name: str = "Wanderer"
+    class: Class = .Fighter
+    level: i64 = 1
+    xp: i64 = 0
+    hp: i64 = 1
+    max_hp: i64 = 1
+    st: i64 = 10
+    dx: i64 = 10
+    cn: i64 = 10
+    it: i64 = 10
+    wi: i64 = 10
+    ch: i64 = 10
+    armor: i64 = 0
+    blade: i64 = 0
+    gold: i64 = 0
+    potions: i64 = 0
+    uses: i64 = 0
+    sigils: i64 = 0
+    letter: bool = false
+    room: u64 = 0
+    prev: u64 = 0
+}
+
+pub struct Game {
+    rng: Rng
+    hero: Hero
+    rooms: Vec<Room>
+    foes: Vec<Foe>
+    phase: Phase = .Naming
+    out: str = ""
+    /// The rogue's next hit adds sneak-attack dice.
+    sneak: bool = false
+    round: i64 = 0
+}
+
+pub const POTION_PRICE: i64 = 25
+pub const MAX_LEVEL: i64 = 5
+/// Extra first-level hit points, so one unlucky blow does not end the story in the first field.
+pub const HERO_HP: i64 = 8
+
+// ---------------------------------------------------------------- class tables
+
+pub fn modifier(score: i64) -> i64 {
+    score / 2 - 5
+}
+
+pub fn class_name(c: Class) -> str {
+    match c {
+        .Fighter => "fighter"
+        .Cleric => "cleric"
+        .Rogue => "rogue"
+        .Wizard => "wizard"
+    }
+}
+
+pub fn hit_die(c: Class) -> i64 {
+    match c {
+        .Fighter => 10
+        .Cleric => 8
+        .Rogue => 6
+        .Wizard => 4
+    }
+}
+
+pub fn weapon_name(c: Class) -> str {
+    match c {
+        .Fighter => "longsword"
+        .Cleric => "heavy mace"
+        .Rogue => "rapier"
+        .Wizard => "quarterstaff"
+    }
+}
+
+pub fn weapon_die(c: Class) -> i64 {
+    match c {
+        .Fighter => 8
+        .Cleric => 8
+        .Rogue => 6
+        .Wizard => 6
+    }
+}
+
+pub fn ability_name(c: Class) -> str {
+    match c {
+        .Fighter => "surge"
+        .Cleric => "heal"
+        .Rogue => "feint"
+        .Wizard => "missile"
+    }
+}
+
+pub fn Hero.base_attack(h: Hero) -> i64 {
+    match h.class {
+        .Fighter => h.level
+        .Cleric => h.level * 3 / 4
+        .Rogue => h.level * 3 / 4
+        .Wizard => h.level / 2
+    }
+}
+
+/// Rogues fight with finesse; everyone else swings with strength.
+pub fn Hero.attack_mod(h: Hero) -> i64 {
+    if h.class == .Rogue { modifier(h.dx) } else { modifier(h.st) }
+}
+
+pub fn Hero.to_hit(h: Hero) -> i64 {
+    h.base_attack() + h.attack_mod() + h.blade
+}
+
+pub fn Hero.ac(h: Hero) -> i64 {
+    let base: i64 = match h.class {
+        .Fighter => 16
+        .Cleric => 15
+        .Rogue => 14
+        .Wizard => 12
+    }
+    let cap: i64 = match h.class {
+        .Fighter => 1
+        .Cleric => 1
+        .Rogue => 4
+        .Wizard => 4
+    }
+    base + std.num.min(modifier(h.dx), cap) + h.armor
+}
+
+pub fn Hero.max_uses(h: Hero) -> i64 {
+    match h.class {
+        .Fighter => 1 + h.level / 2
+        .Cleric => 2 + h.level / 2
+        .Rogue => 2 + h.level / 2
+        .Wizard => 3 + h.level
+    }
+}
+
+priv fn good_save(level: i64) -> i64 {
+    2 + level / 2
+}
+
+priv fn poor_save(level: i64) -> i64 {
+    level / 3
+}
+
+pub fn Hero.reflex(h: Hero) -> i64 {
+    let base = if h.class == .Rogue { good_save(h.level) } else { poor_save(h.level) }
+    base + modifier(h.dx)
+}
+
+pub fn Hero.fortitude(h: Hero) -> i64 {
+    let good = h.class == .Fighter || h.class == .Cleric
+    let base = if good { good_save(h.level) } else { poor_save(h.level) }
+    base + modifier(h.cn)
+}
+
+pub fn Hero.will(h: Hero) -> i64 {
+    let good = h.class == .Cleric || h.class == .Wizard
+    let base = if good { good_save(h.level) } else { poor_save(h.level) }
+    base + modifier(h.wi)
+}
+
+/// XP needed to reach the level after `level`.
+pub fn next_level_xp(level: i64) -> i64 {
+    match level {
+        1 => 50
+        2 => 180
+        3 => 400
+        4 => 750
+        _ => 0
+    }
+}
+
+priv fn signed(n: i64) -> str {
+    if n >= 0 { "+$n" } else { "$n" }
+}
+
+// ---------------------------------------------------------------- setup
+
+pub fn Game.new(seed: u64) -> Game {
+    let g = Game { rng: Rng.seeded(seed), hero: Hero {}, rooms: make_rooms(), foes: make_foes() }
+    g.say(TITLE)
+    g.say("What is your name, wanderer?")
+    g
+}
+
+pub const TITLE: str = """
+  ================================================
+     THE FANE OF THE FOUR THRONES
+     a d20 adventure in the Blackmire
+  ================================================
+"""
+
+pub const INTRO: str = """
+Twelve winters ago the knights of the Margrave broke the Cult of the
+Sundered Crown and burned its fane in the hills above the Blackmire.
+This autumn the smoke has returned. Brigands hold the old toll-keep on
+the north road, travelers vanish, and the marsh-lights burn in four
+colors. The elders of Thornwick have pooled what silver they have and
+asked you to learn what stirs in the hills, and to end it.
+"""
+
+pub const HELP: str = """
+Commands:
+  look (l)                  describe the room
+  north/south/east/west/up/down (n s e w u d), or: go <dir>
+  attack [n] (a)            attack the first foe, or foe number n
+  ability [n]               your class power: surge, heal, feint or missile
+  drink (q)                 quaff a healing potion
+  take (get)                pick up what lies here
+  buy potion [count]        in the chapel, 25 gold each
+  rest                      recover; safe only in Thornwick
+  flee                      run back the way you came
+  stats (i)                 character sheet and inventory
+  help, quit
+"""
+
+pub fn Game.say(mut g: Game, line: str) {
+    g.out.push(line)
+    g.out.push("\n")
+}
+
+/// Run one line of input and return everything the game prints in response.
+pub fn Game.step(mut g: Game, line: str) -> str {
+    g.out = ""
+    let input = std.text.ascii_lower_str(line.trim())
+    match g.phase {
+        .Naming => g.name_hero(line.trim())
+        .Choosing => g.choose_class(input)
+        .Playing => g.command(input)
+        .Dead => g.say("Your tale has ended. Type quit to leave.")
+        .Won => g.say("Your tale has ended. Type quit to leave.")
+        .Quit => {}
+    }
+    if input == "quit" || input == "exit" {
+        if g.phase != .Playing {
+            g.phase = .Quit
+        }
+    }
+    std.mem.take(mut g.out)
+}
+
+pub fn Game.is_over(g: Game) -> bool {
+    g.phase == .Quit
+}
+
+pub fn Game.name_hero(mut g: Game, name: str) {
+    if name.is_empty() {
+        g.say("Even a wanderer needs a name. What is yours?")
+        return
+    }
+    g.hero.name = name.clone()
+    g.say("")
+    g.say("Choose your calling, ${name}:")
+    g.say("  1) fighter  d10 hit points, heavy armor, longsword. Power: surge (two attacks).")
+    g.say("  2) cleric   d8 hit points, mace, healing prayers. Power: heal.")
+    g.say("  3) rogue    d6 hit points, rapier, sneak attacks. Power: feint (sneak attack on demand).")
+    g.say("  4) wizard   d4 hit points, quarterstaff. Power: missile (unerring bolts of force).")
+    g.phase = .Choosing
+}
+
+pub fn parse_class(s: str) -> Option<Class> {
+    match s {
+        "1" | "fighter" | "f" => .Some(.Fighter)
+        "2" | "cleric" | "c" => .Some(.Cleric)
+        "3" | "rogue" | "r" => .Some(.Rogue)
+        "4" | "wizard" | "w" => .Some(.Wizard)
+        _ => .None
+    }
+}
+
+pub fn Game.choose_class(mut g: Game, s: str) {
+    let .Some(c) = parse_class(s) else {
+        g.say("Choose 1, 2, 3 or 4.")
+        return
+    }
+    g.roll_hero(c)
+    g.say("")
+    g.say(INTRO)
+    g.sheet()
+    g.say("")
+    g.say("Type help for commands.")
+    g.say("")
+    g.phase = .Playing
+    g.look()
+}
+
+/// Roll 4d6-drop-lowest six times and put the best scores where the class needs them.
+pub fn Game.roll_hero(mut g: Game, c: Class) {
+    let scores: Vec<i64> = []
+    for _ in 0..6 {
+        scores.push(g.rng.ability())
+    }
+    scores.sort()
+    scores.reverse()
+    // Priority order of ability slots: 0 st, 1 dx, 2 cn, 3 it, 4 wi, 5 ch.
+    let order: Vec<u64> = match c {
+        .Fighter => [0, 2, 1, 4, 5, 3]
+        .Cleric => [4, 2, 0, 5, 1, 3]
+        .Rogue => [1, 3, 2, 0, 5, 4]
+        .Wizard => [3, 1, 2, 4, 5, 0]
+    }
+    for i in 0..6u64 {
+        let v = scores[i]
+        match order[i] {
+            0 => g.hero.st = v
+            1 => g.hero.dx = v
+            2 => g.hero.cn = v
+            3 => g.hero.it = v
+            4 => g.hero.wi = v
+            _ => g.hero.ch = v
+        }
+    }
+    g.hero.class = c
+    g.hero.max_hp = std.num.max(hit_die(c) + modifier(g.hero.cn), 1) + HERO_HP
+    g.hero.hp = g.hero.max_hp
+    g.hero.uses = g.hero.max_uses()
+    g.hero.gold = 25 + g.rng.die(10)
+    g.hero.potions = 2
+}
+
+// ---------------------------------------------------------------- display
+
+pub fn Game.sheet(mut g: Game) {
+    let h = g.hero.clone()
+    g.say("${h.name}, level ${h.level} ${class_name(h.class)}")
+    g.say("  HP ${h.hp}/${h.max_hp}   AC ${h.ac()}   attack ${signed(h.to_hit())}   XP ${h.xp}${next_xp_text(h)}")
+    g.say("  STR ${h.st} (${signed(modifier(h.st))})  DEX ${h.dx} (${signed(modifier(h.dx))})  CON ${h.cn} (${signed(modifier(h.cn))})")
+    g.say("  INT ${h.it} (${signed(modifier(h.it))})  WIS ${h.wi} (${signed(modifier(h.wi))})  CHA ${h.ch} (${signed(modifier(h.ch))})")
+    g.say("  saves: Fort ${signed(h.fortitude())}  Ref ${signed(h.reflex())}  Will ${signed(h.will())}")
+    let blade = if h.blade > 0 { " +${h.blade}" } else { "" }
+    g.say("  weapon: ${weapon_name(h.class)}${blade} (1d${weapon_die(h.class)})   ${ability_name(h.class)}: ${h.uses}/${h.max_uses()} left")
+    g.say("  gold ${h.gold}   potions ${h.potions}   sigil-stones ${h.sigils}/4${if h.letter { "   the sealed letter" } else { "" }}")
+}
+
+priv fn next_xp_text(h: Hero) -> str {
+    if h.level >= MAX_LEVEL { "" } else { " (next level at ${next_level_xp(h.level)})" }
+}
+
+/// Indices of living foes in the hero's room, in a stable order.
+pub fn Game.foes_here(g: Game) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for i in 0..g.foes.len() {
+        if g.foes[i].room == g.hero.room && g.foes[i].hp > 0 {
+            v.push(i)
+        }
+    }
+    v
+}
+
+pub fn Game.in_combat(g: Game) -> bool {
+    !g.foes_here().is_empty()
+}
+
+pub fn loot_text(l: Loot) -> str {
+    match l {
+        .Nothing => ""
+        .Letter => "a letter sealed with a quartered crown"
+        .Armor => "a brigand's iron-studded jerkin, half sunk in the mud"
+        .Blade => "a blade of blue cult-steel on the altar rail"
+        .Sigil(n) => match n {
+            0 => "the red Ember sigil-stone"
+            1 => "the blue Tide sigil-stone"
+            2 => "the pale Gale sigil-stone"
+            _ => "the brown Stone sigil-stone"
+        }
+    }
+}
+
+pub fn Game.look(mut g: Game) {
+    let r = g.hero.room
+    g.say("== ${g.rooms[r].name} ==")
+    g.say(g.rooms[r].desc.clone())
+    let things: Vec<str> = []
+    if g.rooms[r].gold > 0 { things.push("${g.rooms[r].gold} gold") }
+    if g.rooms[r].potions > 0 { things.push("${g.rooms[r].potions} healing potion${plural(g.rooms[r].potions)}") }
+    if g.rooms[r].loot != .Nothing { things.push(loot_text(g.rooms[r].loot)) }
+    if !things.is_empty() {
+        g.say("You see: ${std.text.join(things, ", ")}.")
+    }
+    let here = g.foes_here()
+    if !here.is_empty() {
+        g.say("Foes:")
+        for k in 0..here.len() {
+            let f = here[k]
+            g.say("  ${k + 1}) ${g.foes[f].name} [${health_word(g.foes[f].hp, g.foes[f].max_hp)}]")
+        }
+    }
+    let dirs: Vec<str> = []
+    for e in g.rooms[r].exits {
+        dirs.push(e.dir.clone())
+    }
+    g.say("Exits: ${std.text.join(dirs, ", ")}")
+}
+
+priv fn plural(n: i64) -> str {
+    if n == 1 { "" } else { "s" }
+}
+
+priv fn health_word(hp: i64, max: i64) -> str {
+    if hp * 4 >= max * 3 { "unhurt" } else if hp * 2 >= max { "wounded" } else if hp * 4 >= max { "bloodied" } else { "near death" }
+}
+
+// ---------------------------------------------------------------- commands
+
+pub fn dir_word(w: str) -> str {
+    match w {
+        "n" => "north"
+        "s" => "south"
+        "e" => "east"
+        "w" => "west"
+        "u" => "up"
+        "d" => "down"
+        _ => w.clone()
+    }
+}
+
+priv fn is_dir(w: str) -> bool {
+    match w {
+        "north" | "south" | "east" | "west" | "up" | "down" => true
+        _ => false
+    }
+}
+
+pub fn Game.command(mut g: Game, input: str) {
+    let words: Vec<str> = []
+    for w in input.split(" ") {
+        if !w.is_empty() { words.push(w.clone()) }
+    }
+    if words.is_empty() {
+        g.say("The silence presses in. (type help)")
+        return
+    }
+    let verb = words[0].clone()
+    let arg = if words.len() > 1 { words[1].clone() } else { "" }
+    let fighting = g.in_combat()
+    let d = dir_word(verb)
+    if is_dir(d) {
+        g.go(d)
+        return
+    }
+    match verb {
+        "help" | "h" | "?" => g.say(HELP)
+        "look" | "l" => g.look()
+        "stats" | "status" | "sheet" | "i" | "inv" | "inventory" => g.sheet()
+        "go" | "walk" | "move" => {
+            if arg.is_empty() { g.say("Go where?") } else { g.go(dir_word(arg)) }
+        }
+        "attack" | "a" | "hit" | "fight" | "kill" => g.attack_cmd(arg)
+        "ability" | "use" | "cast" | "power" | "surge" | "heal" | "feint" | "missile" => g.ability(arg)
+        "drink" | "quaff" | "q" | "potion" => g.drink()
+        "take" | "get" | "loot" | "grab" => {
+            if fighting { g.say("Not with enemies at your throat.") } else { g.take() }
+        }
+        "buy" => {
+            if fighting { g.say("Not with enemies at your throat.") } else { g.buy(words) }
+        }
+        "rest" | "sleep" | "camp" => {
+            if fighting { g.say("You cannot rest while foes stand before you.") } else { g.rest() }
+        }
+        "flee" | "run" | "retreat" => g.flee()
+        "quit" | "exit" => {
+            g.say("You turn your back on the hills. Thornwick will have to find another hero.")
+            g.phase = .Quit
+        }
+        _ => g.say("You can't do that here. (type help)")
+    }
+}
+
+pub fn Game.go(mut g: Game, dir: str) {
+    if g.in_combat() {
+        g.say("Your foes block the way. Fight, or flee the way you came.")
+        return
+    }
+    let r = g.hero.room
+    for e in g.rooms[r].exits {
+        if e.dir == dir {
+            match e.need {
+                .Letter => if !g.hero.letter {
+                    g.say("The reeds close over a dozen tracks. Without knowing where the brigands meet their masters, you would drown in the Blackmire.")
+                    return
+                }
+                .Sigils => if g.hero.sigils < 4 {
+                    g.say("The iron seal will not move. Its four sockets are empty; you hold ${g.hero.sigils} sigil-stone${plural(g.hero.sigils)}.")
+                    return
+                }
+                .Free => {}
+            }
+            if e.need == .Sigils && g.hero.sigils >= 4 {
+                g.say("You press the four sigil-stones into the seal. It grinds aside, and hot wind rises from below.")
+            }
+            g.enter(e.to)
+            return
+        }
+    }
+    g.say("You cannot go $dir from here.")
+}
+
+/// Move into `to`: describe it, spring its trap on the first visit, and roll initiative if foes wait.
+pub fn Game.enter(mut g: Game, to: u64) {
+    g.hero.prev = g.hero.room
+    g.hero.room = to
+    let first = !g.rooms[to].seen
+    g.rooms[to].seen = true
+    g.look()
+    if first && g.rooms[to].trap_dc > 0 {
+        g.spring_trap(to)
+        if g.phase != .Playing { return }
+    }
+    if g.in_combat() {
+        g.start_combat(false)
+    }
+}
+
+pub fn Game.spring_trap(mut g: Game, room: u64) {
+    let dc = g.rooms[room].trap_dc
+    g.say(g.rooms[room].trap_text.clone())
+    let d = g.rng.die(20)
+    let total = d + g.hero.reflex()
+    let dmg = g.rng.roll(g.rooms[room].trap_n, g.rooms[room].trap_die)
+    if total >= dc {
+        let half = std.num.max(dmg / 2, 1)
+        g.say("Reflex save: ${d}${signed(g.hero.reflex())} = $total vs DC $dc. You dive aside and take only $half damage.")
+        g.hurt(half)
+    } else {
+        g.say("Reflex save: ${d}${signed(g.hero.reflex())} = $total vs DC $dc. You take $dmg damage.")
+        g.hurt(dmg)
+    }
+}
+
+/// Roll initiative. An ambush gives the foes the first round outright.
+pub fn Game.start_combat(mut g: Game, ambush: bool) {
+    g.round = 1
+    g.sneak = false
+    if ambush {
+        g.say("You are caught unawares!")
+        g.foes_act()
+        return
+    }
+    let mine = g.rng.die(20) + modifier(g.hero.dx)
+    let theirs = g.rng.die(20) + 1
+    if mine >= theirs {
+        g.say("Initiative: you $mine, foes $theirs. You act first.")
+        if g.hero.class == .Rogue {
+            g.sneak = true
+            g.say("They have not seen you yet. Your first strike will find a weak spot.")
+        }
+    } else {
+        g.say("Initiative: you $mine, foes $theirs. They strike first!")
+        g.foes_act()
+    }
+}
+
+/// Resolve a target argument (1-based) against the foes in the room.
+priv fn Game.target(g: Game, arg: str) -> Option<u64> {
+    let here = g.foes_here()
+    if here.is_empty() { return .None }
+    let n = std.num.parse_u64(arg) ?? 1
+    if n >= 1 && n <= here.len() { .Some(here[n - 1]) } else { .Some(here[0]) }
+}
+
+pub fn Game.attack_cmd(mut g: Game, arg: str) {
+    let .Some(t) = g.target(arg) else {
+        g.say("There is nothing here to fight.")
+        return
+    }
+    g.swing(t)
+    g.end_turn()
+}
+
+/// One melee attack roll against foe `t`.
+pub fn Game.swing(mut g: Game, t: u64) {
+    if g.foes[t].hp <= 0 { return }
+    let d = g.rng.die(20)
+    let bonus = g.hero.to_hit()
+    let total = d + bonus
+    let name = g.foes[t].name.clone()
+    let ac = g.foes[t].ac
+    if d == 1 || (d != 20 && total < ac) {
+        g.say("You attack the $name: ${d}${signed(bonus)} = $total vs AC $ac. Miss.")
+        return
+    }
+    let dice: i64 = if d == 20 { 2 } else { 1 }
+    let dmg = g.rng.roll(dice, weapon_die(g.hero.class)) + g.hero.attack_mod() + g.hero.blade
+    let note = if d == 20 { " Critical hit!" } else { "" }
+    if g.sneak {
+        let extra = g.rng.roll((g.hero.level + 1) / 2, 6)
+        dmg += extra
+        g.sneak = false
+        g.say("You attack the $name: ${d}${signed(bonus)} = $total vs AC $ac. Hit!$note Sneak attack adds $extra.")
+    } else {
+        g.say("You attack the $name: ${d}${signed(bonus)} = $total vs AC $ac. Hit!$note")
+    }
+    g.damage_foe(t, std.num.max(dmg, 1))
+}
+
+pub fn Game.damage_foe(mut g: Game, t: u64, dmg: i64) {
+    g.foes[t].hp -= dmg
+    let name = g.foes[t].name.clone()
+    if g.foes[t].hp > 0 {
+        g.say("  The $name takes $dmg damage [${health_word(g.foes[t].hp, g.foes[t].max_hp)}].")
+        return
+    }
+    let xp = g.foes[t].xp
+    let gold = g.foes[t].gold
+    g.say("  The $name takes $dmg damage and falls! (+$xp XP)")
+    if gold > 0 {
+        g.hero.gold += gold
+        g.say("  You find $gold gold on the body.")
+    }
+    g.hero.xp += xp
+    g.check_level()
+    if g.foes[t].boss {
+        g.win()
+    }
+}
+
+pub fn Game.check_level(mut g: Game) {
+    while g.hero.level < MAX_LEVEL && g.hero.xp >= next_level_xp(g.hero.level) {
+        g.hero.level += 1
+        let gain = std.num.max(g.rng.die(hit_die(g.hero.class)) + modifier(g.hero.cn), 1) + 2
+        g.hero.max_hp += gain
+        g.hero.hp += gain
+        g.hero.uses = g.hero.max_uses()
+        g.say("*** You reach level ${g.hero.level}! +$gain hit points, attack ${signed(g.hero.to_hit())}, ${ability_name(g.hero.class)} restored to ${g.hero.uses}. ***")
+    }
+}
+
+/// After the hero acts in a fight, every living foe answers.
+pub fn Game.end_turn(mut g: Game) {
+    if g.phase != .Playing { return }
+    if !g.in_combat() {
+        g.say("The last foe falls. The room is quiet.")
+        return
+    }
+    g.foes_act()
+    g.round += 1
+}
+
+pub fn Game.foes_act(mut g: Game) {
+    for t in g.foes_here() {
+        if g.phase != .Playing { return }
+        if g.foes[t].boss && g.round % 3 == 0 {
+            g.elemental_lash(t)
+        } else {
+            g.foe_attack(t)
+        }
+    }
+    if g.phase == .Playing {
+        g.say("  [You: ${g.hero.hp}/${g.hero.max_hp} HP]")
+    }
+}
+
+pub fn Game.foe_attack(mut g: Game, t: u64) {
+    let d = g.rng.die(20)
+    let atk = g.foes[t].atk
+    let total = d + atk
+    let ac = g.hero.ac()
+    let name = g.foes[t].name.clone()
+    if d == 1 || (d != 20 && total < ac) {
+        g.say("The $name attacks: ${d}${signed(atk)} = $total vs AC $ac. Miss.")
+        return
+    }
+    let dice = if d == 20 { g.foes[t].dn * 2 } else { g.foes[t].dn }
+    let dmg = std.num.max(g.rng.roll(dice, g.foes[t].dd) + g.foes[t].db, 1)
+    let note = if d == 20 { " Critical hit!" } else { "" }
+    g.say("The $name attacks: ${d}${signed(atk)} = $total vs AC $ac. Hit!$note You take $dmg damage.")
+    g.hurt(dmg)
+}
+
+/// Sereth's power: a spiral of all four elements, Reflex DC 14 for half.
+pub fn Game.elemental_lash(mut g: Game, t: u64) {
+    let _ = t
+    g.say("Sereth spreads her arms and the four channels erupt: fire, water, wind and stone lash at you!")
+    let d = g.rng.die(20)
+    let total = d + g.hero.reflex()
+    let dmg = g.rng.roll(3, 6)
+    if total >= 14 {
+        let half = dmg / 2
+        g.say("Reflex save: ${d}${signed(g.hero.reflex())} = $total vs DC 14. You weather it for $half damage.")
+        g.hurt(half)
+    } else {
+        g.say("Reflex save: ${d}${signed(g.hero.reflex())} = $total vs DC 14. You take $dmg damage.")
+        g.hurt(dmg)
+    }
+}
+
+pub fn Game.hurt(mut g: Game, dmg: i64) {
+    g.hero.hp -= dmg
+    if g.hero.hp <= 0 {
+        g.hero.hp = 0
+        g.say("")
+        g.say("You fall, and the darkness of the ${g.rooms[g.hero.room].name} closes over you.")
+        g.say("Here ends the tale of ${g.hero.name}, level ${g.hero.level} ${class_name(g.hero.class)}, with ${g.hero.sigils} of the four sigil-stones.")
+        g.say("Type quit to leave.")
+        g.phase = .Dead
+    }
+}
+
+pub fn Game.win(mut g: Game) {
+    g.say("")
+    g.say("Sereth crumples on the dais. The four channels gutter, hiss and run dry, and a long")
+    g.say("sigh passes through the hill as whatever listened beneath the thrones loses its Voice.")
+    g.say("")
+    g.say("Three days later you walk back into Thornwick with the cult's banner rolled under")
+    g.say("your arm. Brannoc stands drinks until the barrels run dry.")
+    g.say("")
+    g.say("VICTORY. ${g.hero.name}, level ${g.hero.level} ${class_name(g.hero.class)}, ${g.hero.xp} XP, ${g.hero.gold} gold.")
+    g.say("Type quit to leave.")
+    g.phase = .Won
+}
+
+pub fn Game.ability(mut g: Game, arg: str) {
+    let name = ability_name(g.hero.class)
+    if g.hero.uses <= 0 {
+        g.say("You have no $name left. Rest to recover.")
+        return
+    }
+    match g.hero.class {
+        .Cleric => {
+            g.hero.uses -= 1
+            let amount = g.rng.die(8) + modifier(g.hero.wi) + g.hero.level * 2
+            let amount = std.num.max(amount, 1)
+            let before = g.hero.hp
+            g.hero.hp = std.num.min(g.hero.hp + amount, g.hero.max_hp)
+            g.say("You call on the Quiet Hearth. Warmth closes your wounds: +${g.hero.hp - before} HP (${g.hero.hp}/${g.hero.max_hp}).")
+            if g.in_combat() { g.end_turn() }
+        }
+        .Fighter => {
+            let .Some(t) = g.target(arg) else {
+                g.say("There is nothing here to fight.")
+                return
+            }
+            g.hero.uses -= 1
+            g.say("You surge forward in a flurry of steel!")
+            g.swing(t)
+            if g.phase == .Playing {
+                // The second blow follows the first target, or the next foe if it fell.
+                if g.target(arg) is .Some(t2) {
+                    g.swing(t2)
+                }
+            }
+            g.end_turn()
+        }
+        .Rogue => {
+            let .Some(t) = g.target(arg) else {
+                g.say("There is nothing here to fight.")
+                return
+            }
+            g.hero.uses -= 1
+            g.say("You feint high and slip low.")
+            g.sneak = true
+            g.swing(t)
+            g.sneak = false
+            g.end_turn()
+        }
+        .Wizard => {
+            let .Some(t) = g.target(arg) else {
+                g.say("There is nothing here to strike.")
+                return
+            }
+            g.hero.uses -= 1
+            let bolts = 2 + g.hero.level / 2
+            let dmg = g.rng.roll(bolts, 4) + bolts
+            g.say("You speak a word of force. ${bolts} bolt${plural(bolts)} of light streak out and cannot miss.")
+            g.damage_foe(t, dmg)
+            g.end_turn()
+        }
+    }
+}
+
+pub fn Game.drink(mut g: Game) {
+    if g.hero.potions <= 0 {
+        g.say("Your potion satchel is empty.")
+        return
+    }
+    g.hero.potions -= 1
+    let amount = g.rng.roll(2, 8) + 2
+    let before = g.hero.hp
+    g.hero.hp = std.num.min(g.hero.hp + amount, g.hero.max_hp)
+    g.say("You drink a healing draught: +${g.hero.hp - before} HP (${g.hero.hp}/${g.hero.max_hp}). ${g.hero.potions} left.")
+    if g.in_combat() { g.end_turn() }
+}
+
+pub fn Game.take(mut g: Game) {
+    let r = g.hero.room
+    let got = false
+    if g.rooms[r].gold > 0 {
+        g.hero.gold += g.rooms[r].gold
+        g.say("You pocket ${g.rooms[r].gold} gold.")
+        g.rooms[r].gold = 0
+        got = true
+    }
+    if g.rooms[r].potions > 0 {
+        g.hero.potions += g.rooms[r].potions
+        g.say("You take ${g.rooms[r].potions} healing potion${plural(g.rooms[r].potions)}.")
+        g.rooms[r].potions = 0
+        got = true
+    }
+    let loot = g.rooms[r].loot
+    g.rooms[r].loot = .Nothing
+    match loot {
+        .Nothing => {}
+        .Letter => {
+            g.hero.letter = true
+            got = true
+            g.say("You break the quartered-crown seal and read:")
+            g.say("  \"Halt. Send the next cart of captives by the reed-track east of your")
+            g.say("   tower to the Fane on the hill. The Voice needs four more for the")
+            g.say("   Thronesday rite. Tell no one in the village. -- S.\"")
+            g.say("Now you know the way through the Blackmire.")
+        }
+        .Armor => {
+            g.hero.armor += 1
+            got = true
+            g.say("You strap the studded jerkin over your gear. (AC ${g.hero.ac()})")
+        }
+        .Blade => {
+            g.hero.blade += 1
+            got = true
+            g.say("The cult-steel takes a keener edge than your own. Your ${weapon_name(g.hero.class)} is now +${g.hero.blade}.")
+        }
+        .Sigil(_) => {
+            g.hero.sigils += 1
+            got = true
+            g.say("You pry loose ${loot_text(loot)}. It is warm in your hand. (${g.hero.sigils}/4)")
+            if g.hero.sigils == 4 {
+                g.say("All four stones hum together. The seal in the nave will open for you now.")
+            }
+        }
+    }
+    if !got {
+        g.say("There is nothing here worth taking.")
+    }
+}
+
+pub fn Game.buy(mut g: Game, words: Vec<str>) {
+    if !g.rooms[g.hero.room].shop {
+        g.say("There is no one here to sell you anything.")
+        return
+    }
+    let what = if words.len() > 1 { words[1].clone() } else { "potion" }
+    if !what.starts_with("potion") && !what.starts_with("draught") {
+        g.say("Mother Ilse sells only healing draughts.")
+        return
+    }
+    let want = if words.len() > 2 { std.num.parse_u64(words[2]) ?? 1 } else { 1 }
+    let n = want.to_i64()
+    if n * POTION_PRICE > g.hero.gold {
+        g.say("That would cost ${n * POTION_PRICE} gold; you have ${g.hero.gold}.")
+        return
+    }
+    g.hero.gold -= n * POTION_PRICE
+    g.hero.potions += n
+    g.say("Mother Ilse wraps $n draught${plural(n)} in clean linen. (${g.hero.potions} potions, ${g.hero.gold} gold left)")
+}
+
+pub fn Game.rest(mut g: Game) {
+    let r = g.hero.room
+    if g.rooms[r].safe {
+        g.hero.hp = g.hero.max_hp
+        g.hero.uses = g.hero.max_uses()
+        g.say("You sleep soundly in Thornwick and wake restored. (${g.hero.hp}/${g.hero.max_hp} HP)")
+        return
+    }
+    g.say("You make a cold camp and try to sleep...")
+    if g.rng.die(6) == 1 {
+        g.foes.push(patrol(r))
+        g.say("Boots splash in the dark. A cult patrol stumbles onto your camp!")
+        g.look()
+        g.start_combat(true)
+        return
+    }
+    let heal = std.num.max(g.hero.max_hp / 2, 1)
+    g.hero.hp = std.num.min(g.hero.hp + heal, g.hero.max_hp)
+    g.hero.uses = g.hero.max_uses()
+    g.say("The night passes uneasily. (${g.hero.hp}/${g.hero.max_hp} HP, ${ability_name(g.hero.class)} restored)")
+}
+
+pub fn Game.flee(mut g: Game) {
+    if !g.in_combat() {
+        g.say("There is nothing to flee from.")
+        return
+    }
+    if g.hero.prev == g.hero.room {
+        g.say("There is nowhere to run!")
+        g.end_turn()
+        return
+    }
+    let d = g.rng.die(20)
+    let total = d + modifier(g.hero.dx)
+    if total >= 10 {
+        g.say("You break away and run! (${d}${signed(modifier(g.hero.dx))} = $total vs 10)")
+        let back = g.hero.prev
+        g.hero.prev = g.hero.room
+        g.hero.room = back
+        g.look()
+        if g.in_combat() { g.start_combat(false) }
+    } else {
+        g.say("They cut off your escape! (${d}${signed(modifier(g.hero.dx))} = $total vs 10)")
+        g.end_turn()
+    }
+}
