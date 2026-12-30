@@ -1,0 +1,137 @@
+/// Jobs: heroes give each earned level to any class, keep every power they learn, and fight as one job at a time.
+namespace fane
+
+/// Tell the player which heroes have levels waiting.
+pub fn Game.remind_levels(mut g: Game) {
+    let names: Vec<str> = []
+    for x in g.heroes {
+        if x.pending > 0 && !x.dead { names.push(x.name.clone()) }
+    }
+    if names.is_empty() { return }
+    g.say("Levels to assign: ${std.text.join(names, ", ")}. Type level <hero> <class>, or level to train each in their current job.")
+}
+
+/// Give hero `h` one banked level in class `c`.
+pub fn Game.gain_level(mut g: Game, h: u64, c: Class) {
+    if g.heroes[h].lv(c) >= JOB_MAX {
+        g.say("${g.heroes[h].name} has mastered the ${class_name(c)} (job level $JOB_MAX). Choose another class: level ${std.text.ascii_lower_str(g.heroes[h].name)} <class>")
+        return
+    }
+    let old_max = g.heroes[h].max_uses()
+    let before = g.heroes[h].lv(c)
+    let knew: Vec<str> = []
+    for p in perks(c) {
+        if g.heroes[h].has(p.name) { knew.push(p.name.clone()) }
+    }
+    let fresh = before == 0
+    g.heroes[h].train(c, before + 1)
+    g.heroes[h].pending -= 1
+    let gain = std.num.max(g.rng.die(hit_die(c)) + g.heroes[h].hp_bonus(), 1) + 2
+    g.heroes[h].max_hp += gain
+    g.heroes[h].hp += gain
+    // A level adds its new power points; only rest refills the rest.
+    g.heroes[h].uses += g.heroes[h].max_uses() - old_max
+    let x = g.heroes[h].clone()
+    let lv = x.lv(c)
+    let what = if fresh { "takes up the ${class_name(c)}'s path" } else { "reaches ${class_name(c)} $lv" }
+    g.say("*** ${x.name} $what: level ${x.level} ${x.title()}. +$gain HP (d${hit_die(c)}), attack ${signed(g.to_hit(h))}, power ${x.uses}/${x.max_uses()}. ***")
+    for p in perks(c) {
+        if p.level == lv && !knew.contains(p.name) { g.say("    New: ${p.name}. ${p.text}") }
+    }
+    if fresh && c != x.class {
+        g.say("    ${x.name} still fights as a ${class_name(x.class)}. Type job ${std.text.ascii_lower_str(x.name)} ${class_name(c)} to fight as a ${class_name(c)}.")
+    }
+}
+
+/// `level`, `level <hero>`, `level <hero> <class>` or `level <class>` when only one hero waits.
+pub fn Game.level_command(mut g: Game, words: Vec<str>) {
+    let waiting: Vec<u64> = []
+    for i in 0..g.heroes.len() {
+        if g.heroes[i].pending > 0 && !g.heroes[i].dead { waiting.push(i) }
+    }
+    if waiting.is_empty() {
+        g.say("No one has a level to assign. (XP to the next level is on the party sheet.)")
+        return
+    }
+    if words.len() == 1 {
+        for h in waiting { g.train_current(h) }
+        return
+    }
+    // A class alone, when only one hero is waiting.
+    if words.len() == 2 && waiting.len() == 1 {
+        if parse_class(words[1]) is .Some(c) {
+            g.gain_level(waiting[0], c)
+            return
+        }
+    }
+    let .Some(h) = g.ally(words[1], .None) else {
+        g.say("\"${words[1]}\" is no one in your company.")
+        return
+    }
+    if g.heroes[h].pending <= 0 {
+        g.say("${g.heroes[h].name} has no level to assign yet.")
+        return
+    }
+    if words.len() == 2 {
+        g.train_current(h)
+        return
+    }
+    let .Some(cls) = parse_class(words[2]) else {
+        g.say("\"${words[2]}\" is not a class. Any of the ten will do: ${class_list()}.")
+        return
+    }
+    g.gain_level(h, cls)
+}
+
+/// Every banked level into the hero's current job, stopping at mastery.
+priv fn Game.train_current(mut g: Game, h: u64) {
+    while g.heroes[h].pending > 0 {
+        let c = g.heroes[h].class
+        if g.heroes[h].lv(c) >= JOB_MAX {
+            g.gain_level(h, c)
+            return
+        }
+        g.gain_level(h, c)
+    }
+}
+
+priv fn class_list() -> str {
+    let names: Vec<str> = []
+    for c in CLASSES { names.push(class_name(c)) }
+    std.text.join(names, ", ")
+}
+
+/// `job <hero> <class>`: fight as another trained class. Armor, weapon, attack ability and
+/// how foes see the hero follow the job; every power learned stays.
+pub fn Game.job_command(mut g: Game, words: Vec<str>) {
+    if words.len() < 3 {
+        g.say("Type job <hero> <class>. Each hero can fight as any class they have trained:")
+        for x in g.heroes {
+            let others: Vec<str> = []
+            for c in x.classes() { others.push(class_name(c)) }
+            g.say("  ${x.name}: ${std.text.join(others, ", ")} (now ${class_name(x.class)})")
+        }
+        return
+    }
+    let .Some(h) = g.ally(words[1], .None) else {
+        g.say("\"${words[1]}\" is no one in your company.")
+        return
+    }
+    let .Some(c) = parse_class(words[2]) else {
+        g.say("\"${words[2]}\" is not a class.")
+        return
+    }
+    let x = g.heroes[h].clone()
+    if x.lv(c) == 0 {
+        g.say("${x.name} has never trained as a ${class_name(c)}. Give them a level in it first.")
+        return
+    }
+    if x.class == c {
+        g.say("${x.name} already fights as a ${class_name(c)}.")
+        return
+    }
+    let ac_before = g.hero_ac(h)
+    g.heroes[h].class = c
+    g.refit(h)
+    g.say("${x.name} now fights as a ${class_name(c)} (${weapon_name(c)}): AC $ac_before -> ${g.hero_ac(h)}, attack ${signed(g.to_hit(h))}.")
+}

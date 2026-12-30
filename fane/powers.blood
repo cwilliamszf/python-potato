@@ -12,13 +12,13 @@ pub fn is_healing(name: str) -> bool {
 /// A class power used on hero `h`'s turn. `word` is what the player typed. Returns whether the turn was spent.
 pub fn Game.power(mut g: Game, h: u64, word: str, arg: str) -> bool {
     let x = g.heroes[h].clone()
-    let .Some(p) = find_perk(x.class, word) else {
-        g.say("${x.name} is a ${class_name(x.class)} and knows nothing of $word.")
+    let .Some(p) = x.find_power(word) else {
+        g.say("${x.name} (${x.title()}) knows nothing of $word.")
         return false
     }
     let name = p.name.clone()
-    if x.level < p.level {
-        g.say("${x.name} learns $name at level ${p.level}.")
+    if !x.has(name) {
+        g.say("${x.name} needs more training to use $name.")
         return false
     }
     if p.cost < 0 {
@@ -68,10 +68,13 @@ priv fn Game.strike_power(mut g: Game, h: u64, name: str, arg: str) -> bool {
             g.say("${x.name} melts into the shadows and strikes!")
             g.attack(h, arg, .Shadow)
         }
-        "smite" | "divine smite" => {
-            let calls = if x.class == .Paladin { "swears an oath, and their blade blazes with radiance" } else { "calls down the Hearth's fire" }
-            g.say("${x.name} $calls!")
+        "smite" => {
+            g.say("${x.name} calls down the Hearth's fire!")
             g.attack(h, arg, .Smite)
+        }
+        "divine smite" => {
+            g.say("${x.name} swears an oath, and their blade blazes with radiance!")
+            g.attack(h, arg, .Divine)
         }
         "magic missile" => {
             let .Some(t) = g.target(arg) else { return false }
@@ -194,12 +197,12 @@ priv fn Game.strike_power(mut g: Game, h: u64, name: str, arg: str) -> bool {
         "thorn whip" => {
             let .Some(t) = g.target(arg) else { return false }
             let dmg = g.rng.die(6) + modifier(x.wi) + x.level / 2 + x.gear.spell
-            g.spell_attack(h, t, modifier(x.wi), dmg, "lashes ${the(g.foes[t].name)} with a whip of thorns")
+            g.spell_attack(h, t, x.level, modifier(x.wi), dmg, "lashes ${the(g.foes[t].name)} with a whip of thorns")
         }
         "fire bolt" => {
             let .Some(t) = g.target(arg) else { return false }
             let dmg = g.rng.die(10) + x.level / 2 + x.gear.spell
-            g.spell_attack(h, t, modifier(x.it), dmg, "flings a mote of fire at ${the(g.foes[t].name)}")
+            g.spell_attack(h, t, x.level, modifier(x.it), dmg, "flings a mote of fire at ${the(g.foes[t].name)}")
         }
         "entangle" => {
             g.say("${x.name} stamps the floor and roots burst through the stone, gripping every foe! (-2 to their attacks and AC)")
@@ -229,10 +232,10 @@ priv fn Game.strike_power(mut g: Game, h: u64, name: str, arg: str) -> bool {
 }
 
 /// A cantrip that rolls to hit with the caster's spell ability.
-priv fn Game.spell_attack(mut g: Game, h: u64, t: u64, ability: i64, dmg: i64, what: str) {
+priv fn Game.spell_attack(mut g: Game, h: u64, t: u64, lv: i64, ability: i64, dmg: i64, what: str) {
     let x = g.heroes[h].clone()
     let d = g.rng.die(20)
-    let bonus = 2 + x.level / 2 + ability + x.gear.hit + g.inspired + (if g.blessed { 1 } else { 0 })
+    let bonus = 2 + lv / 2 + ability + x.gear.hit + g.inspired + (if g.blessed { 1 } else { 0 })
     let ac = g.foes[t].ac - (if g.foes[t].tangled { 2 } else { 0 })
     let line = "${x.name} $what: ${d}${signed(bonus)} = ${d + bonus} vs AC $ac."
     if d == 1 || (d != 20 && d + bonus < ac) {
@@ -339,13 +342,13 @@ pub fn Game.power_outside(mut g: Game, word: str, arg: str) {
     let known = false
     for h in g.standing() {
         let x = g.heroes[h].clone()
-        if find_perk(x.class, word) is .Some(p) {
+        if x.find_power(word) is .Some(p) {
             known = true
             if !is_healing(p.name) {
                 g.say("Save ${p.name} for a fight.")
                 return
             }
-            if x.level >= p.level && x.uses >= x.cost_of(p.name) {
+            if x.has(p.name) && x.uses >= x.cost_of(p.name) {
                 let _ = g.power(h, word, arg)
                 return
             }
@@ -364,15 +367,16 @@ pub fn Game.power_outside(mut g: Game, word: str, arg: str) {
 priv fn Game.ai_target(g: Game, h: u64) -> str {
     let here = g.foes_here()
     let best: u64 = 0
-    let c = g.heroes[h].class
+    let rogue = g.heroes[h].has("sneak attack")
+    let ranger = g.heroes[h].has("hunter's mark")
     for k in 0..here.len() {
         let f = here[k]
         let b = here[best]
-        if c == .Rogue {
+        if rogue {
             let open_f = !g.foes[f].acted || g.foes[f].flanked
             let open_b = !g.foes[b].acted || g.foes[b].flanked
             if open_f && !open_b { best = k } else if open_f == open_b && g.foes[f].hp < g.foes[b].hp { best = k }
-        } else if c == .Ranger && g.foes[f].marked != g.foes[b].marked {
+        } else if ranger && g.foes[f].marked != g.foes[b].marked {
             if g.foes[f].marked { best = k }
         } else if g.foes[f].hp < g.foes[b].hp {
             best = k
@@ -415,6 +419,43 @@ priv fn Game.ai_heal(mut g: Game, h: u64, power: str, threshold: i64) -> bool {
     g.worst_wound() < threshold && g.ai_try(h, power, "")
 }
 
+/// Powers a multiclass hero learned in other jobs: healing when someone is hurt, and a few
+/// strong openers. The current job's own plan runs after this.
+priv fn Game.ai_borrowed(mut g: Game, h: u64, t: str, big: bool) -> bool {
+    let job = g.heroes[h].class
+    let heals: Vec<str> = []
+    if job != .Cleric { heals.push("heal") }
+    if job != .Paladin { heals.push("lay on hands") }
+    if job != .Bard { heals.push("healing word") }
+    if job != .Druid { heals.push("mend") }
+    for p in heals {
+        if g.ai_heal(h, p, 30) { return true }
+    }
+    if job != .Cleric && g.first_fallen() is .Some(f) {
+        if g.ai_try(h, "revive", std.text.ascii_lower_str(g.heroes[f].name)) { return true }
+    }
+    if big && job != .Cleric && !g.blessed && g.ai_try(h, "bless", "") { return true }
+    if big && job != .Bard && g.inspired == 0 && g.ai_try(h, "inspire courage", "") { return true }
+    if big && job != .Wizard && !g.hasted && g.ai_try(h, "haste", "") { return true }
+    if job != .Wizard && g.foes_here().len() >= 3 && g.ai_try(h, "fireball", "") { return true }
+    if job != .Barbarian && !g.heroes[h].raging && big && g.ai_try(h, "rage", t) { return true }
+    // Offense from other jobs, but only for jobs that do not hold the party's healing.
+    let healer_job = job == .Cleric || job == .Paladin || job == .Bard || job == .Druid
+    if !healer_job && g.heroes[h].uses > 1 {
+        let tf = g.target(t) ?? 0
+        let tough = g.foes[tf].hp >= 15
+        if job != .Fighter && tough && g.ai_try(h, "surge", t) { return true }
+        if job != .Paladin && tough && g.ai_try(h, "divine smite", t) { return true }
+        if job != .Cleric && tough && g.ai_try(h, "smite", t) { return true }
+        if job != .Monk && g.ai_try(h, "flurry of blows", t) { return true }
+        if job != .Wizard && g.ai_try(h, "magic missile", t) { return true }
+    }
+    if job != .Druid && job != .Wizard && g.heroes[h].attack_mod() < 1 {
+        if g.ai_try(h, "fire bolt", t) || g.ai_try(h, "thorn whip", t) { return true }
+    }
+    false
+}
+
 /// Take a sensible action for hero `h`.
 pub fn Game.ai_act(mut g: Game, h: u64) {
     let x = g.heroes[h].clone()
@@ -428,6 +469,7 @@ pub fn Game.ai_act(mut g: Game, h: u64) {
     for f in foes { if g.foes[f].boss { boss_here = true } }
     let big = foes.len() >= 3 || boss_here
     let tf = g.target(t) ?? 0
+    if x.multiclass() && g.ai_borrowed(h, t, big) { return }
     match x.class {
         .Cleric => {
             if g.first_fallen() is .Some(f) {

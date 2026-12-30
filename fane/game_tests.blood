@@ -14,6 +14,12 @@ priv fn clear_room(mut g: Game) {
     }
 }
 
+/// Set the level of the hero's current job.
+priv fn Hero.train_job(mut h: Hero, n: i64) {
+    let c = h.class
+    h.train(c, n)
+}
+
 priv fn party_hp(g: Game) -> i64 {
     let t: i64 = 0
     for x in g.heroes { t += x.hp }
@@ -42,6 +48,16 @@ priv fn bot_fight(mut g: Game) {
 /// Patch the party up between rooms the way a careful player would.
 priv fn bot_recover(mut g: Game) {
     if g.phase != .Playing { return }
+    let _ = g.step("level")
+    // A mastered job: the bot's levels 7 and 8 go to a second job.
+    for h in 0..g.heroes.len() {
+        let x = g.heroes[h].clone()
+        if x.pending > 0 && !x.dead {
+            let second = if x.class == .Cleric { "wizard" } else { "cleric" }
+            let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $second")
+            let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $second")
+        }
+    }
     let _ = g.step("revive")
     for _ in 0..4 {
         let _ = g.step("heal")
@@ -259,7 +275,11 @@ test "powers unlock by level and say so" {
     g.heroes[3].xp = 200
     let _ = g.step("l")
     g.check_level(3)
-    assert g.heroes[3].level == 3
+    assert g.heroes[3].pending == 2
+    assert !g.heroes[3].has("fireball")
+    let out = g.step("level corvo")
+    assert out.contains("reaches wizard 3")
+    assert g.heroes[3].level == 3 && g.heroes[3].pending == 0
     assert g.heroes[3].has("fireball") && g.heroes[3].has("arcane ward")
 }
 
@@ -268,16 +288,18 @@ test "leveling up announces the new perk" {
     g.heroes[0].xp = 60
     let before = g.heroes[0].max_hp
     g.check_level(0)
+    assert g.out.contains("has earned level 2")
+    let out = g.step("level bran fighter")
     assert g.heroes[0].level == 2
     assert g.heroes[0].max_hp > before
-    assert g.out.contains("New: cleave")
+    assert out.contains("New: cleave")
 }
 
 test "fireball hits every foe in the room" {
     let g = started(18, "")
     g.room = YARD
     g.fighting = true
-    g.heroes[3].level = 6
+    g.heroes[3].train_job(6)
     g.heroes[3].uses = 9
     assert g.power(3, "fireball", "")
     let burned: u64 = 0
@@ -289,7 +311,7 @@ test "fireball hits every foe in the room" {
 
 test "turn only works when undead are present" {
     let g = started(19, "")
-    g.heroes[1].level = 4
+    g.heroes[1].train_job(4)
     g.heroes[1].uses = 6
     g.room = YARD
     g.fighting = true
@@ -303,7 +325,7 @@ test "revive brings back a slain hero; the chapel raises one for gold" {
     let g = started(20, "")
     g.heroes[2].dead = true
     g.heroes[2].hp = -12
-    g.heroes[1].level = 5
+    g.heroes[1].train_job(5)
     g.heroes[1].uses = 7
     let _ = g.step("revive wren")
     assert g.heroes[2].able()
@@ -318,7 +340,7 @@ test "rogue trap sense can disarm the ember trap" {
     let disarmed: u64 = 0
     for seed in 1..30u64 {
         let g = started(seed, "")
-        g.heroes[2].level = 6
+        g.heroes[2].train_job(6)
         g.room = NAVE
         clear_room(mut g)
         for i in 0..g.foes.len() {
@@ -442,7 +464,7 @@ test "drops favor classes in the party" {
             assert false
             return
         }
-        assert g.items[i].fits(.Fighter)
+        assert g.heroes[0].can_use(g.items[i])
     }
 }
 
@@ -560,7 +582,7 @@ priv fn yard_fight(seed: u64, classes: str, h: u64, level: i64) -> Game {
     let g = started(seed, classes)
     g.room = YARD
     g.fighting = true
-    g.heroes[h].level = level
+    g.heroes[h].train_job(level)
     g.heroes[h].uses = 20
     g
 }
@@ -598,7 +620,7 @@ test "a half-orc refuses to fall once per rest" {
 test "a paladin's aura shields every ally" {
     let g = started(33, "p c r w")
     let before = g.hero_ac(3)
-    g.heroes[0].level = 3
+    g.heroes[0].train_job(3)
     assert g.hero_ac(3) == before + 1
     g.heroes[0].hp = 0
     assert g.hero_ac(3) == before
@@ -641,7 +663,7 @@ test "monk unarmed strikes grow at level 4 and use DEX" {
     let g = started(38, "m c r w")
     assert g.heroes[0].weapon_die() == 6
     assert g.heroes[0].attack_mod() == modifier(g.heroes[0].dx)
-    g.heroes[0].level = 4
+    g.heroes[0].train_job(4)
     assert g.heroes[0].weapon_die() == 8
 }
 
@@ -655,7 +677,7 @@ test "inspire courage raises the party's attacks" {
 
 test "cutting words and entangle weaken foe attacks" {
     let g = yard_fight(40, "bard d r w", 0, 3)
-    g.heroes[1].level = 3
+    g.heroes[1].train_job(3)
     g.heroes[1].uses = 20
     assert g.power(0, "cut", "1")
     let f = g.foes_here()[0]
@@ -714,7 +736,7 @@ test "elves and bards can search for traps" {
     assert g.heroes[0].search().is_some()
     let b = quick_hero("b", .Bard)
     assert b.search().is_none()
-    b.level = 2
+    b.train(.Bard, 2)
     assert b.search().is_some()
 }
 
@@ -737,4 +759,134 @@ test "every class finishes the dungeon sometimes" {
     }
     dbg("new classes: wins $wins of 16")
     assert wins >= 3
+}
+
+// ---------------------------------------------------------------- jobs
+
+test "an earned level can go to any class, and the hero keeps both jobs' powers" {
+    let g = started(50, "")
+    g.heroes[0].xp = 60
+    g.check_level(0)
+    assert g.step("level bran necromancer").contains("not a class")
+    let out = g.step("level bran cleric")
+    assert out.contains("Bran takes up the cleric's path: level 2 fighter 1/cleric 1")
+    assert out.contains("New: heal")
+    assert out.contains("job bran cleric")
+    let x = g.heroes[0].clone()
+    assert x.class == .Fighter && x.lv(.Fighter) == 1 && x.lv(.Cleric) == 1
+    assert x.has("surge") && x.has("heal") && x.has("bless")
+    assert g.step("level bran").contains("No one has a level to assign")
+    g.heroes[2].hp = 1
+    assert g.step("heal wren").contains("Bran lays hands on Wren")
+}
+
+test "training waits until the fight is over" {
+    let g = started(51, "")
+    g.heroes[0].xp = 60
+    g.check_level(0)
+    let _ = g.step("n")
+    if g.current() is .Some(_) {
+        assert g.step("level bran wizard").contains("waits until the fight is over")
+    }
+    assert g.heroes[0].pending == 1
+}
+
+test "a job change moves armor and weapon but keeps every power" {
+    let g = started(52, "")
+    assert g.step("job bran wizard").contains("never trained as a wizard")
+    g.heroes[0].xp = 60
+    g.check_level(0)
+    let _ = g.step("level bran wizard")
+    let ac = g.hero_ac(0)
+    let out = g.step("job bran wizard")
+    assert out.contains("now fights as a wizard (quarterstaff)")
+    assert g.heroes[0].class == .Wizard
+    assert g.hero_ac(0) < ac
+    assert g.heroes[0].has("surge") && g.heroes[0].has("magic missile")
+    assert g.heroes[0].title() == "wizard 1/fighter 1"
+    let _ = g.step("job bran fighter")
+    assert g.hero_ac(0) == ac
+}
+
+test "gear follows every trained job" {
+    let g = started(53, "")
+    let i = item_named(g, "Mace of disruption")
+    g.pack.push(i)
+    assert g.step("equip 1 bran").contains("never trained as one")
+    g.heroes[0].xp = 60
+    g.check_level(0)
+    let _ = g.step("level bran cleric")
+    let _ = g.step("equip 1 bran")
+    assert g.heroes[0].weapon == .Some(i)
+}
+
+test "a multiclass hero uses powers from both jobs in a fight" {
+    let g = yard_fight(54, "", 0, 1)
+    g.heroes[0].train(.Wizard, 3)
+    g.heroes[0].uses = 20
+    assert g.heroes[0].level == 4
+    g.prompt(0)
+    assert g.out.contains("surge") && g.out.contains("fireball")
+    assert g.power(0, "fireball", "")
+    let burned: u64 = 0
+    for f in g.foes_here() {
+        if g.foes[f].hp < g.foes[f].max_hp { burned += 1 }
+    }
+    assert burned >= 1
+}
+
+test "class levels unlock powers; character level sets their strength" {
+    let h = quick_hero("x", .Fighter)
+    h.train(.Fighter, 5)
+    h.train(.Wizard, 1)
+    assert h.level == 6
+    assert !h.has("fireball")
+    assert h.has("magic missile") && h.missile_bolts() == 3 + 5 / 2
+}
+
+test "multiclass companies can still win" {
+    let wins: i64 = 0
+    for seed in 1..=10u64 {
+        if bot_multiclass(seed * 13) == .Won { wins += 1 }
+    }
+    dbg("multiclass: wins $wins of 10")
+    assert wins >= 1
+}
+
+/// A bot that gives levels 2 and 4 to a second job: fighter/cleric, rogue/fighter and wizard/cleric; the cleric stays a cleric.
+priv fn bot_multiclass(seed: u64) -> Phase {
+    let g = started(seed, "")
+    let second: Vec<Class> = [Class.Cleric, Class.Cleric, Class.Fighter, Class.Cleric]
+    let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d"]
+    for step in route {
+        if g.phase != .Playing { return g.phase }
+        let _ = g.step(step)
+        bot_fight(mut g)
+        if g.phase != .Playing { return g.phase }
+        let _ = g.step("take")
+        for h in 0..4u64 {
+            while g.heroes[h].pending > 0 && !g.heroes[h].dead {
+                let x = g.heroes[h].clone()
+                let next = x.level + 1
+                let pick = class_name(if next == 2 || next == 4 { second[h] } else { x.class })
+                let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $pick")
+            }
+        }
+        let _ = g.step("equip best")
+        bot_recover(mut g)
+    }
+    g.phase
+}
+
+test "a mastered job sends the next level elsewhere" {
+    let g = started(55, "")
+    g.heroes[0].train_job(6)
+    g.heroes[0].xp = 1700
+    g.check_level(0)
+    assert g.heroes[0].pending == 1
+    assert g.step("level bran").contains("has mastered the fighter")
+    assert g.heroes[0].pending == 1
+    let out = g.step("level bran paladin")
+    assert out.contains("level 7 fighter 6/paladin 1")
+    assert g.heroes[0].has("last stand") && g.heroes[0].has("lay on hands")
 }

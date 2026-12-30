@@ -24,6 +24,7 @@ pub enum Blow {
     Feint
     Shadow
     Smite
+    Divine
     Stun
 }
 
@@ -120,6 +121,8 @@ Exploring:
   heal, lay, word, mend [hero], prayer, revive <hero>   healing powers work outside fights
   drink [hero]              give a healing potion to a hero (default: most hurt)
   rest                      recover; safe only in Thornwick
+  level <hero> <class>      give an earned level to any class (level alone: each hero's current job)
+  job <hero> <class>        fight as another class the hero has trained
   party (i), powers         character sheets; every class's progression
 In a fight, each hero acts on their initiative. On a hero's turn:
   attack [n] (a)            strike foe number n (default 1)
@@ -243,8 +246,10 @@ pub fn Game.current(g: Game) -> Option<u64> {
 pub fn Game.hero_line(g: Game, h: u64) -> str {
     let x = g.heroes[h].clone()
     let state = if x.dead { " SLAIN" } else if x.hp <= 0 { " DOWN" } else { "" }
-    let next = if x.level >= MAX_LEVEL { "max" } else { "${next_level_xp(x.level)}" }
-    "${h + 1}) ${x.name}, level ${x.level} ${race_name(x.race)} ${class_name(x.class)}$state   HP ${x.hp}/${x.max_hp}  AC ${g.hero_ac(h)}  attack ${signed(g.to_hit(h))}  XP ${x.xp}/$next  power ${x.uses}/${x.max_uses()}"
+    let total = x.level + x.pending
+    let next = if total >= MAX_LEVEL { "max" } else { "${next_level_xp(total)}" }
+    let waiting = if x.pending > 0 { "  [${x.pending} level${plural(x.pending)} to assign]" } else { "" }
+    "${h + 1}) ${x.name}, level ${x.level} ${race_name(x.race)} ${x.title()}$state$waiting   HP ${x.hp}/${x.max_hp}  AC ${g.hero_ac(h)}  attack ${signed(g.to_hit(h))}  XP ${x.xp}/$next  power ${x.uses}/${x.max_uses()}"
 }
 
 pub fn Game.sheet(mut g: Game) {
@@ -254,8 +259,10 @@ pub fn Game.sheet(mut g: Game) {
         let x = g.heroes[h].clone()
         g.say("     STR ${x.st} DEX ${x.dx} CON ${x.cn} INT ${x.it} WIS ${x.wi} CHA ${x.ch}   Fort ${signed(x.fortitude())} Ref ${signed(x.reflex())} Will ${signed(x.will())}   ${g.weapon_label(h)}")
         let known: Vec<str> = []
-        for p in perks(x.class) {
-            if x.level >= p.level { known.push(p.name.clone()) }
+        for c in x.classes() {
+            for p in perks(c) {
+                if x.lv(c) >= p.level && !known.contains(p.name) { known.push(p.name.clone()) }
+            }
         }
         g.say("     knows: ${std.text.join(known, ", ")}")
     }
@@ -281,7 +288,9 @@ pub fn Game.powers(mut g: Game, words: Vec<str>) {
         which.push(g.draft.class)
     } else {
         for x in g.heroes {
-            if !which.contains(x.class) { which.push(x.class) }
+            for c in x.classes() {
+                if !which.contains(c) { which.push(c) }
+            }
         }
     }
     for c in which {
@@ -353,11 +362,13 @@ pub fn Game.look(mut g: Game) {
 pub fn Game.prompt(mut g: Game, h: u64) {
     let x = g.heroes[h].clone()
     let opts: Vec<str> = ["attack"]
-    for p in perks(x.class) {
-        if p.cost >= 0 && x.level >= p.level { opts.push(p.key.clone()) }
+    for c in x.classes() {
+        for p in perks(c) {
+            if p.cost >= 0 && x.lv(c) >= p.level && !opts.contains(p.key) { opts.push(p.key.clone()) }
+        }
     }
     for o in ["defend", "drink", "flee", "auto", "fight"] { opts.push(o.clone()) }
-    g.say("-- ${x.name} the ${class_name(x.class)} (${x.hp}/${x.max_hp} HP, power ${x.uses}/${x.max_uses()}): ${std.text.join(opts, ", ")}")
+    g.say("-- ${x.name} the ${x.title()} (${x.hp}/${x.max_hp} HP, power ${x.uses}/${x.max_uses()}): ${std.text.join(opts, ", ")}")
 }
 
 // ---------------------------------------------------------------- commands
@@ -462,6 +473,8 @@ pub fn Game.explore_command(mut g: Game, verb: str, arg: str, words: Vec<str>) {
         "buy" => g.buy(words)
         "raise" => g.raise(arg)
         "equip" | "wear" | "wield" => g.equip(words)
+        "level" | "lvl" | "train" => g.level_command(words)
+        "job" | "class" => g.job_command(words)
         "sell" => g.sell(words)
         "rest" | "sleep" | "camp" => g.rest()
         _ => g.say("You can't do that here. (type help)")
@@ -498,6 +511,9 @@ pub fn Game.combat_command(mut g: Game, h: u64, verb: str, arg: str) {
                 false
             } else if verb == "equip" || verb == "wear" || verb == "wield" {
                 g.say("There is no time to change gear in the middle of a fight.")
+                false
+            } else if verb == "level" || verb == "train" || verb == "job" {
+                g.say("Training waits until the fight is over.")
                 false
             } else if verb == "take" || verb == "buy" || verb == "rest" || verb == "raise" || verb == "sell" {
                 g.say("Not with enemies at your throat.")
@@ -765,6 +781,7 @@ pub fn Game.end_combat(mut g: Game) {
     }
     let line = g.party_line()
     g.say(line)
+    g.remind_levels()
 }
 
 // ---------------------------------------------------------------- foes
@@ -986,8 +1003,8 @@ pub fn Game.swing(mut g: Game, h: u64, t: u64, blow: Blow) {
     let total = d + bonus
     let name = g.foes[t].name.clone()
     let ac = g.foes[t].ac - (if g.foes[t].tangled { 2 } else { 0 })
-    let sneaky = x.class == .Rogue && (blow == .Feint || blow == .Shadow || !g.foes[t].acted || g.foes[t].flanked)
-    let quarry = x.class == .Ranger && g.foes[t].marked
+    let sneaky = x.has("sneak attack") && (blow == .Feint || blow == .Shadow || !g.foes[t].acted || g.foes[t].flanked)
+    let quarry = x.has("hunter's mark") && g.foes[t].marked
     g.foes[t].flanked = true
     if d == 1 || (d != 20 && total < ac) {
         g.say("${x.name} attacks ${the(name)}: ${d}${signed(bonus)} = $total vs AC $ac.$lucky Miss.")
@@ -1027,17 +1044,16 @@ pub fn Game.swing(mut g: Game, h: u64, t: u64, blow: Blow) {
         dmg += holy
         notes.push(" The undead flesh sizzles +$holy.")
     }
+    if blow == .Divine {
+        let n: i64 = 2 + (if x.has("improved smite") { 1 } else { 0 }) + (if g.foes[t].undead { 1 } else { 0 })
+        let holy = g.rng.roll(n, 8)
+        dmg += holy
+        notes.push(" Radiant smite +$holy.")
+    }
     if blow == .Smite {
-        if x.class == .Paladin {
-            let n: i64 = 2 + (if x.has("improved smite") { 1 } else { 0 }) + (if g.foes[t].undead { 1 } else { 0 })
-            let holy = g.rng.roll(n, 8)
-            dmg += holy
-            notes.push(" Radiant smite +$holy.")
-        } else {
-            let holy = g.rng.roll(3, 8)
-            dmg += holy
-            notes.push(" Holy fire +$holy.")
-        }
+        let holy = g.rng.roll(3, 8)
+        dmg += holy
+        notes.push(" Holy fire +$holy.")
     }
     if blow == .Stun {
         let dc = 10 + x.level / 2 + modifier(x.wi)
@@ -1089,23 +1105,12 @@ pub fn Game.damage_foe(mut g: Game, t: u64, dmg: i64, by: Option<u64>) {
     }
 }
 
+/// Bank any levels the hero's XP has earned. The player gives each one to a class with `level`.
 pub fn Game.check_level(mut g: Game, h: u64) {
-    while g.heroes[h].level < MAX_LEVEL && g.heroes[h].xp >= next_level_xp(g.heroes[h].level) {
-        let old_max = g.heroes[h].max_uses()
-        g.heroes[h].level += 1
-        let c = g.heroes[h].class
-        let gain = std.num.max(g.rng.die(hit_die(c)) + g.heroes[h].hp_bonus(), 1) + 2
-        g.heroes[h].max_hp += gain
-        g.heroes[h].hp += gain
-        // Leveling adds the new power points; only rest refills the rest.
-        g.heroes[h].uses += g.heroes[h].max_uses() - old_max
-        let lv = g.heroes[h].level
-        g.say("*** ${g.heroes[h].name} reaches level $lv! +$gain HP, attack ${signed(g.to_hit(h))}, power ${g.heroes[h].uses}/${g.heroes[h].max_uses()}. ***")
-        for p in perks(c) {
-            if p.level == lv {
-                g.say("    New: ${p.name}. ${p.text}")
-            }
-        }
+    while g.heroes[h].level + g.heroes[h].pending < MAX_LEVEL && g.heroes[h].xp >= next_level_xp(g.heroes[h].level + g.heroes[h].pending) {
+        g.heroes[h].pending += 1
+        let x = g.heroes[h].clone()
+        g.say("*** ${x.name} has earned level ${x.level + x.pending}! Choose a class for it once the fighting stops: level ${std.text.ascii_lower_str(x.name)} <class> ***")
     }
 }
 
@@ -1120,7 +1125,7 @@ pub fn Game.win(mut g: Game) {
     let names: Vec<str> = []
     for x in g.heroes {
         let fate = if x.dead { ", fallen" } else { "" }
-        names.push("${x.name} (level ${x.level} ${race_name(x.race)} ${class_name(x.class)}$fate)")
+        names.push("${x.name} (level ${x.level} ${race_name(x.race)} ${x.title()}$fate)")
     }
     g.say("VICTORY. ${std.text.join(names, ", ")}. ${g.gold} gold.")
     g.say("Type quit to leave.")

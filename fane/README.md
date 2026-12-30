@@ -89,12 +89,47 @@ play the rest of the battle.
   next turn. Drowned thralls and stone-bound brutes follow a hit with a Fortitude save against
   1d6 or 1d8 more damage.
 
+## Jobs and levels
+
+Classes work as jobs, in the manner of Dragon Quest VI's job system. Every hero starts in one
+job and can learn any of the others. When a hero earns a level, the game banks it, and you
+choose which class receives it once the fight is over:
+
+```
+*** Bran has earned level 2! Choose a class for it once the fighting stops: level bran <class> ***
+> level bran wizard
+*** Bran takes up the wizard's path: level 2 fighter 1/wizard 1. +6 HP (d4), attack +4, power 3/5. ***
+```
+
+`level` on its own gives every waiting level to each hero's current job. `level <hero>` does
+the same for one hero.
+
+- **Job levels.** Each class keeps its own level, and the character level is their sum. A job
+  tops out at level 6, while a character can reach level 8 (at 1700 and 2200 XP). A hero who
+  masters one job therefore puts their last levels into another.
+- **Powers stay.** A hero keeps every power from every job they have trained. A fighter
+  3/cleric 2 can surge, guard, heal and bless. A job's level decides which of its powers the
+  hero knows; the character level sets how strong they are, so a fighter 5/wizard 1's magic
+  missile fires as many darts as a level-6 wizard's.
+- **The current job.** One job is active at a time. It sets armor class, weapon, the ability
+  used to fight, and how often foes target the hero. `job <hero> <class>` switches to any
+  trained job outside a fight; nothing learned is lost.
+- **What adds up.** Hit points come from the hit die of the class that took each level. Attack
+  bonus and power points add up across jobs. A save is good if any trained job has it as good.
+- **Gear.** A hero can use gear made for any job they have trained.
+
+Taking an early level in a second job delays the first job's level-5 and level-6 powers. With
+the built-in AI, a company whose fighter, rogue and wizard each take two early levels in a
+second job wins about 5 games in 20, against 10 in 20 for the same heroes in one job each.
+Levels 7 and 8 carry no such cost.
+
 ## Class progression
 
-Each class gains a power or a passive at every level from 1 to 6. Levels 2 to 6 come at 60,
-200, 450, 800 and 1250 XP. Powers draw on a pool of points that only rest refills, and a
-level-up adds the new points without refilling the pool. Powers marked *free* cost nothing.
-`powers` in the game lists your party's classes in full, with command words and costs.
+Each class gains a power or a passive at every job level from 1 to 6. Character levels 2 to 8
+come at 60, 200, 450, 800, 1250, 1700 and 2200 XP. Powers draw on a pool of points that only
+rest refills, and a level-up adds the new points without refilling the pool. Powers marked
+*free* cost nothing. `powers` in the game lists the classes your party has trained, with
+command words and costs.
 
 | Class | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
@@ -158,22 +193,23 @@ bard level to every hero's recovery. The chapel sells healing potions for 25 gol
 
 Two dials in `world.blood` scale every foe: `FOE_HP_PERCENT` (currently 200) and `FOE_EDGE`, a
 flat bonus to attack and damage (currently 2). The win rates below come from an automated
-player that builds a `quick` company and fights with the built-in AI. It runs `equip best`
-after looting and never goes back to the village to shop.
+player that builds a `quick` company and fights with the built-in AI. It gives each level to
+the hero's current job, and after mastering that job it trains a cleric (or a wizard, for a
+cleric). It runs `equip best` after looting and never goes back to the village to shop.
 
 | Party | Wins |
 |---|---|
-| fighter, cleric, rogue, wizard | 33 of 40 |
-| fighter, cleric, two wizards | 17 of 20 |
-| fighter, two rogues, cleric | 16 of 20 |
-| two fighters, two clerics | 15 of 20 |
-| two barbarians, cleric, druid | 15 of 20 |
-| barbarian, paladin, ranger, monk | 13 of 20 |
-| bard, druid, paladin, fighter | 12 of 20 |
-| monk, rogue, bard, wizard | 11 of 20 |
+| barbarian, paladin, ranger, monk | 19 of 20 |
+| two barbarians, cleric, druid | 16 of 20 |
+| two fighters, two clerics | 16 of 20 |
+| fighter, cleric, rogue, wizard | 15 of 20 |
+| bard, druid, paladin, fighter | 15 of 20 |
+| monk, rogue, bard, wizard | 14 of 20 |
+| fighter, two rogues, cleric | 14 of 20 |
+| fighter, cleric, two wizards | 8 of 20 |
 
-These figures move by two or three wins between sets of seeds. A party with no armored front
-line, such as the last one, is the hardest to bring through.
+These figures move by two or three wins between sets of seeds. Two wizards make the
+weakest company: they add little to the front line and draw out the fights.
 
 ## Tests
 
@@ -181,8 +217,10 @@ line, such as the last one, is the hardest to bring through.
 blood test
 ```
 
-71 tests cover:
+80 tests cover:
 - creation: rolling, rerolls, point buy and the standard array, racial bonuses and `quick`;
+- jobs: banking and assigning levels, mixed powers, job changes, mastery, gear by trained
+  job, and a multiclass company playing the whole route;
 - combat: the initiative loop, downed and slain heroes, every class's powers and when they
   unlock, racial traits, foe saves and status effects;
 - the world: traps, the locked marsh track and nave seal, the chapel, resting and victory;

@@ -33,8 +33,14 @@ pub const ABILITIES: [str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"]
 pub struct Hero {
     name: str
     race: Race = .Human
+    /// The current job: it sets armor, weapon, fighting ability and how foes see the hero.
     class: Class
+    /// Total character level: the sum of every job level.
     level: i64 = 1
+    /// Job levels, one per class in `CLASSES` order. Empty means all levels are in `class`.
+    levels: Vec<i64> = []
+    /// Levels earned but not yet given to a class.
+    pending: i64 = 0
     xp: i64 = 0
     hp: i64 = 1
     max_hp: i64 = 1
@@ -80,7 +86,9 @@ pub struct Perk {
     text: str
 }
 
-pub const MAX_LEVEL: i64 = 6
+/// Character level tops out above any one job, so the last levels must go to a second job.
+pub const MAX_LEVEL: i64 = 8
+pub const JOB_MAX: i64 = 6
 /// Extra first-level hit points, so one unlucky blow does not end a hero in the first field.
 pub const HERO_HP: i64 = 4
 
@@ -209,17 +217,83 @@ pub fn any_power(word: str) -> bool {
     false
 }
 
+pub fn class_index(c: Class) -> u64 {
+    for i in 0..CLASSES.len() {
+        if CLASSES[i] == c { return i }
+    }
+    0
+}
+
+/// The hero's level in one job.
+pub fn Hero.lv(h: Hero, c: Class) -> i64 {
+    if h.levels.is_empty() { return if c == h.class { h.level } else { 0 } }
+    h.levels[class_index(c)]
+}
+
+/// Every job the hero has trained, the current job first.
+pub fn Hero.classes(h: Hero) -> Vec<Class> {
+    let v: Vec<Class> = [h.class]
+    for c in CLASSES {
+        if c != h.class && h.lv(c) > 0 { v.push(c) }
+    }
+    v
+}
+
+pub fn Hero.multiclass(h: Hero) -> bool {
+    h.classes().len() > 1
+}
+
+/// "fighter" for a single job, "fighter 3/cleric 2" for several, current job first.
+pub fn Hero.title(h: Hero) -> str {
+    if !h.multiclass() { return class_name(h.class) }
+    let parts: Vec<str> = []
+    for c in h.classes() { parts.push("${class_name(c)} ${h.lv(c)}") }
+    std.text.join(parts, "/")
+}
+
+/// Set a job's level directly, keeping the total in step. For setting up tests and bots.
+pub fn Hero.train(mut h: Hero, c: Class, n: i64) {
+    if h.levels.is_empty() {
+        h.levels = Vec.filled(CLASSES.len(), 0)
+        h.levels[class_index(h.class)] = h.level
+    }
+    h.levels[class_index(c)] = n
+    let total: i64 = 0
+    for k in h.levels { total += k }
+    h.level = total
+}
+
+/// A hero knows a perk if any of their jobs has reached its level.
 pub fn Hero.has(h: Hero, name: str) -> bool {
-    for p in perks(h.class) {
-        if p.name == name { return h.level >= p.level }
+    for c in CLASSES {
+        for p in perks(c) {
+            if p.name == name && h.lv(c) >= p.level { return true }
+        }
     }
     false
+}
+
+/// The power a command word names among the hero's jobs: a known one first, else one still to learn.
+pub fn Hero.find_power(h: Hero, word: str) -> Option<Perk> {
+    let later: Option<Perk> = .None
+    for c in h.classes() {
+        if find_perk(c, word) is .Some(p) {
+            if h.lv(c) >= p.level { return .Some(p) }
+            if later.is_none() { later = .Some(p) }
+        }
+    }
+    later
 }
 
 /// Points a power costs this hero; magic missile is free once a wizard masters it.
 pub fn Hero.cost_of(h: Hero, name: str) -> i64 {
     if name == "magic missile" && h.has("spell mastery") { return 0 }
-    if find_perk(h.class, name) is .Some(p) { p.cost } else { 0 }
+    for c in CLASSES {
+        for p in perks(c) {
+            if p.name == name { return std.num.max(p.cost, 0) }
+        }
+    }
+    0
 }
 
 pub fn modifier(score: i64) -> i64 {
@@ -407,6 +481,8 @@ pub fn next_level_xp(level: i64) -> i64 {
         3 => 450
         4 => 800
         5 => 1250
+        6 => 1700
+        7 => 2200
         _ => 0
     }
 }
@@ -439,12 +515,18 @@ pub fn Hero.able(h: Hero) -> bool {
     !h.dead && h.hp > 0
 }
 
+/// Each job adds its own share of attack bonus, in quarters, rounded down only once.
 pub fn Hero.base_attack(h: Hero) -> i64 {
-    match h.class {
-        .Fighter | .Barbarian | .Paladin | .Ranger => h.level
-        .Cleric | .Rogue | .Monk | .Bard | .Druid => h.level * 3 / 4
-        .Wizard => h.level / 2
+    let quarters: i64 = 0
+    for c in h.classes() {
+        let n = h.lv(c)
+        quarters += match c {
+            .Fighter | .Barbarian | .Paladin | .Ranger => 4 * n
+            .Cleric | .Rogue | .Monk | .Bard | .Druid => 3 * n
+            .Wizard => 2 * n
+        }
     }
+    quarters / 4
 }
 
 /// Finesse classes fight with DEX; everyone else with STR. A druid in bear form hits harder.
@@ -455,13 +537,20 @@ pub fn Hero.attack_mod(h: Hero) -> i64 {
     }
 }
 
+/// One point, plus what each job adds.
 pub fn Hero.max_uses(h: Hero) -> i64 {
-    let n: i64 = match h.class {
-        .Fighter | .Barbarian | .Ranger => 1 + h.level / 2
-        .Rogue => 2 + h.level / 2
-        .Paladin | .Monk => 1 + h.level
-        .Cleric | .Bard | .Druid => 2 + h.level
-        .Wizard => 3 + h.level
+    let n: i64 = 1
+    for c in h.classes() {
+        let k = h.lv(c)
+        if k > 0 {
+            n += match c {
+                .Fighter | .Barbarian | .Ranger => k / 2
+                .Rogue => 1 + k / 2
+                .Paladin | .Monk => k
+                .Cleric | .Bard | .Druid => 1 + k
+                .Wizard => 2 + k
+            }
+        }
     }
     if h.race == .Human { n += 1 }
     n + h.gear.power
@@ -504,11 +593,30 @@ priv fn Hero.all_saves(h: Hero) -> i64 {
     b
 }
 
-pub fn Hero.reflex(h: Hero) -> i64 {
-    let good = match h.class {
-        .Rogue | .Monk | .Ranger | .Bard => true
-        _ => false
+/// Whether any of the hero's jobs has a good save of this kind (0 Reflex, 1 Fortitude, 2 Will).
+priv fn Hero.good_save(h: Hero, kind: i64) -> bool {
+    for c in h.classes() {
+        let good = match kind {
+            0 => match c {
+                .Rogue | .Monk | .Ranger | .Bard => true
+                _ => false
+            }
+            1 => match c {
+                .Fighter | .Cleric | .Barbarian | .Paladin | .Ranger | .Monk | .Druid => true
+                _ => false
+            }
+            _ => match c {
+                .Cleric | .Wizard | .Paladin | .Monk | .Bard | .Druid => true
+                _ => false
+            }
+        }
+        if good { return true }
     }
+    false
+}
+
+pub fn Hero.reflex(h: Hero) -> i64 {
+    let good = h.good_save(0)
     let b = save_base(good, h.level) + modifier(h.dx) + h.all_saves()
     if h.has("trap sense") { b += 1 }
     if h.has("danger sense") { b += 3 }
@@ -518,20 +626,14 @@ pub fn Hero.reflex(h: Hero) -> i64 {
 }
 
 pub fn Hero.fortitude(h: Hero) -> i64 {
-    let good = match h.class {
-        .Fighter | .Cleric | .Barbarian | .Paladin | .Ranger | .Monk | .Druid => true
-        _ => false
-    }
+    let good = h.good_save(1)
     let b = save_base(good, h.level) + modifier(h.cn) + h.all_saves()
     if h.race == .Dwarf { b += 2 }
     b
 }
 
 pub fn Hero.will(h: Hero) -> i64 {
-    let good = match h.class {
-        .Cleric | .Wizard | .Paladin | .Monk | .Bard | .Druid => true
-        _ => false
-    }
+    let good = h.good_save(2)
     let b = save_base(good, h.level) + modifier(h.wi) + h.all_saves()
     if h.race == .Elf { b += 1 }
     if h.race == .Gnome { b += 2 }
@@ -566,6 +668,8 @@ pub fn Hero.hp_bonus(h: Hero) -> i64 {
 /// Build a level-1 hero from base scores (before racial bonuses), applying the race.
 pub fn make_hero(name: str, race: Race, c: Class, base: Vec<i64>) -> Hero {
     let h = Hero { name: name.clone(), race, class: c }
+    h.levels = Vec.filled(CLASSES.len(), 0)
+    h.levels[class_index(c)] = 1
     let bonus = race_bonus(race)
     for i in 0..6u64 {
         h.set_score(i, base[i] + bonus[i])
@@ -590,7 +694,7 @@ pub fn by_priority(c: Class, scores: Vec<i64>) -> Vec<i64> {
 
 test "every class gains something at every level" {
     for c in CLASSES {
-        for lv in 1..=MAX_LEVEL {
+        for lv in 1..=JOB_MAX {
             let found = false
             for p in perks(c) {
                 if p.level == lv { found = true }
@@ -622,12 +726,33 @@ test "every power has a command word that finds it" {
 test "perks unlock with level" {
     let h = Hero { name: "t", class: .Wizard }
     assert h.has("magic missile") && !h.has("fireball")
-    h.level = 3
+    h.train(.Wizard, 3)
     assert h.has("fireball") && !h.has("haste")
     assert h.cost_of("magic missile") == 1
-    h.level = 6
+    h.train(.Wizard, 6)
     assert h.cost_of("magic missile") == 0
     assert !h.has("surge")
+}
+
+test "a multiclass hero keeps the powers of every job" {
+    let h = make_hero("m", .Human, .Fighter, [15, 13, 14, 8, 12, 10])
+    h.train(.Fighter, 3)
+    h.train(.Cleric, 2)
+    assert h.level == 5
+    assert h.title() == "fighter 3/cleric 2"
+    assert h.has("guard") && h.has("heal") && h.has("healer's grace")
+    assert !h.has("weapon mastery") && !h.has("prayer")
+    // attack: fighter 3 + cleric 2 * 3/4 = 4.5, rounded down.
+    assert h.base_attack() == 4
+    // power: 1 + fighter 3/2 + cleric (1 + 2), and +1 for a human.
+    assert h.max_uses() == 1 + 1 + 3 + 1
+    // the cleric levels bring a good Will save.
+    assert h.will() == 2 + 5 / 2 + modifier(h.wi)
+    let .Some(p) = h.find_power("heal") else {
+        assert false
+        return
+    }
+    assert p.name == "heal"
 }
 
 test "ability modifiers follow the d20 table" {
