@@ -1,43 +1,55 @@
 namespace fane
 
-/// A game past character creation, with fixed dice.
-priv fn started(seed: u64, class: str) -> Game {
+/// A game past party creation, with fixed dice. `classes` is what a player types, e.g. "f c r w".
+priv fn started(seed: u64, classes: str) -> Game {
     let g = Game.new(seed)
-    let _ = g.step("Tess")
-    let _ = g.step(class)
+    let _ = g.step(classes)
+    let _ = g.step("")
     g
 }
 
-/// Clear the hero's current room of foes by brute force, for tests that care about what comes after.
+/// Clear the party's current room of foes, for tests that care about what comes after.
 priv fn clear_room(mut g: Game) {
     for i in 0..g.foes.len() {
-        if g.foes[i].room == g.hero.room { g.foes[i].hp = 0 }
+        if g.foes[i].room == g.room { g.foes[i].hp = 0 }
     }
 }
 
-/// A simple player: fight through every foe, drink when low, use the class power when it helps.
+priv fn party_fraction(g: Game) -> i64 {
+    let hp: i64 = 0
+    let max: i64 = 0
+    for x in g.heroes {
+        if !x.dead { hp += std.num.max(x.hp, 0) }
+        max += x.max_hp
+    }
+    hp * 100 / max
+}
+
+/// Let the AI finish whatever fight is under way.
 priv fn bot_fight(mut g: Game) {
     let guard: u64 = 0
-    while g.phase == .Playing && g.in_combat() && guard < 200 {
+    while g.phase == .Playing && g.current().is_some() && guard < 50 {
         guard += 1
-        if g.hero.hp * 3 < g.hero.max_hp && g.hero.potions > 0 {
-            let _ = g.step("drink")
-        } else if g.hero.class == .Cleric && g.hero.hp * 2 < g.hero.max_hp && g.hero.uses > 0 {
-            let _ = g.step("heal")
-        } else if g.hero.class != .Cleric && g.hero.uses > 0 {
-            let _ = g.step("ability")
-        } else {
-            let _ = g.step("attack")
-        }
+        let _ = g.step("fight")
     }
 }
 
-/// Walk the full route from the village to the undercroft, resting when hurt. Returns the final phase.
-priv fn bot_play(seed: u64, class: str) -> Phase {
-    let g = started(seed, class)
-    let _ = g.step("w")
-    let _ = g.step("buy potion")
-    let _ = g.step("e")
+/// Patch the party up between rooms the way a careful player would.
+priv fn bot_recover(mut g: Game) {
+    if g.phase != .Playing { return }
+    let _ = g.step("revive")
+    for _ in 0..4 {
+        let _ = g.step("heal")
+    }
+    if party_fraction(g) < 60 && g.room != UNDERCROFT {
+        let _ = g.step("rest")
+        bot_fight(mut g)
+    }
+}
+
+/// Walk the full route from the village to the undercroft. Returns the final phase.
+priv fn bot_play(seed: u64, classes: str) -> Phase {
+    let g = started(seed, classes)
     let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d"]
     for step in route {
         if g.phase != .Playing { return g.phase }
@@ -45,172 +57,250 @@ priv fn bot_play(seed: u64, class: str) -> Phase {
         bot_fight(mut g)
         if g.phase != .Playing { return g.phase }
         let _ = g.step("take")
-        if g.hero.hp * 5 < g.hero.max_hp * 3 && g.hero.room != UNDERCROFT {
-            let _ = g.step("rest")
-            bot_fight(mut g)
-        }
+        bot_recover(mut g)
     }
     g.phase
 }
 
-test "naming and choosing a class starts the game in Thornwick" {
+test "choosing four callings and naming them starts the game in Thornwick" {
     let g = Game.new(1)
-    assert g.phase == .Naming
-    let _ = g.step("   ")
-    assert g.phase == .Naming
-    let out = g.step("Tess")
-    assert out.contains("Choose your calling")
-    let bad = g.step("bard")
-    assert bad.contains("Choose 1, 2, 3 or 4")
-    let out2 = g.step("3")
+    assert g.phase == .Choosing
+    let bad = g.step("fighter bard")
+    assert bad.contains("not a calling")
+    let short = g.step("f c")
+    assert short.contains("exactly four")
+    let ok = g.step("f f c w")
+    assert ok.contains("Bran the fighter, Ilsa the fighter, Wren the cleric, Corvo the wizard")
+    let out = g.step("Ada Bo")
     assert g.phase == .Playing
-    assert g.hero.class == .Rogue
-    assert out2.contains("Thornwick Green")
-    assert g.hero.hp == g.hero.max_hp && g.hero.max_hp >= 1
+    assert out.contains("Thornwick Green")
+    assert g.heroes.len() == 4
+    assert g.heroes[0].name == "Ada" && g.heroes[1].name == "Bo" && g.heroes[2].name == "Wren"
+    assert g.heroes[1].class == .Fighter && g.heroes[2].class == .Cleric && g.heroes[3].class == .Wizard
 }
 
-test "rolled scores fall where the class needs them" {
-    let g = started(5, "fighter")
-    let h = g.hero.clone()
-    assert h.st >= h.dx && h.st >= h.cn && h.st >= h.it && h.st >= h.wi && h.st >= h.ch
-    let w = started(5, "wizard")
-    assert w.hero.it >= w.hero.st && w.hero.it >= w.hero.dx && w.hero.it >= w.hero.wi
+test "Enter picks one of each class" {
+    let g = started(2, "")
+    assert g.heroes[0].class == .Fighter && g.heroes[1].class == .Cleric
+    assert g.heroes[2].class == .Rogue && g.heroes[3].class == .Wizard
 }
 
-test "ability modifiers follow the d20 table" {
-    assert modifier(3) == -4
-    assert modifier(8) == -1
-    assert modifier(9) == -1
-    assert modifier(10) == 0
-    assert modifier(11) == 0
-    assert modifier(18) == 4
+test "entering a lair rolls initiative and waits for a hero" {
+    let g = started(6, "")
+    let out = g.step("n")
+    assert out.contains("Initiative:")
+    assert g.fighting
+    let .Some(h) = g.current() else {
+        assert false
+        return
+    }
+    assert out.contains("-- ${g.heroes[h].name} the")
+    let walk = g.step("south")
+    assert walk.contains("block the way")
+    assert g.current() == .Some(h)
 }
 
-test "the marsh track stays closed until the letter is read" {
-    let g = started(2, "fighter")
-    g.hero.room = YARD
-    clear_room(mut g)
-    let out = g.step("east")
-    assert out.contains("drown in the Blackmire")
-    assert g.hero.room == YARD
-    g.hero.letter = true
-    let _ = g.step("east")
-    assert g.hero.room == MIRE
-}
-
-test "the nave seal needs all four sigil-stones" {
-    let g = started(3, "cleric")
-    g.hero.room = NAVE
-    clear_room(mut g)
-    g.hero.sigils = 3
-    let out = g.step("down")
-    assert out.contains("will not move")
-    assert g.hero.room == NAVE
-    g.hero.sigils = 4
-    let out2 = g.step("d")
-    assert out2.contains("grinds aside")
-    assert g.hero.room == UNDERCROFT
-}
-
-test "taking a sigil-stone counts it once" {
-    let g = started(4, "rogue")
-    g.hero.room = TIDE
-    clear_room(mut g)
-    let potions = g.hero.potions
-    let _ = g.step("take")
-    assert g.hero.sigils == 1
-    assert g.hero.potions == potions + 1
-    let again = g.step("take")
-    assert again.contains("nothing here worth taking")
-    assert g.hero.sigils == 1
-}
-
-test "combat blocks walking away and taking loot" {
-    let g = started(6, "fighter")
+test "each hero order moves the turn to the next actor" {
+    let g = started(6, "")
     let _ = g.step("n")
-    assert g.in_combat()
-    let out = g.step("south")
-    assert out.contains("block the way")
-    let t = g.step("take")
-    assert t.contains("Not with enemies")
+    let first = g.current() ?? 99
+    let _ = g.step("defend")
+    let next = g.current() ?? 99
+    assert first != next || !g.fighting
 }
 
-test "killing a foe grants its XP" {
-    let g = started(8, "fighter")
+test "the AI can finish a fight and every survivor gets the XP" {
+    let g = started(8, "")
     let _ = g.step("n")
     bot_fight(mut g)
     assert g.phase == .Playing
     assert !g.in_combat()
-    assert g.hero.xp == 25
+    for x in g.heroes {
+        if !x.dead { assert x.xp == 45 }
+    }
 }
 
-test "reaching 50 XP raises the hero to level 2" {
-    let g = started(9, "wizard")
-    let before = g.hero.max_hp
-    g.hero.xp = 50
-    g.check_level()
-    assert g.hero.level == 2
-    assert g.hero.max_hp > before
-    assert g.hero.uses == g.hero.max_uses()
+test "the marsh track stays closed until the letter is read" {
+    let g = started(2, "")
+    g.room = YARD
+    clear_room(mut g)
+    let out = g.step("east")
+    assert out.contains("drown in the Blackmire")
+    assert g.room == YARD
+    g.letter = true
+    let _ = g.step("east")
+    assert g.room == MIRE
 }
 
-test "potions heal and are used up" {
-    let g = started(10, "fighter")
-    g.hero.hp = 1
-    g.hero.potions = 1
-    let _ = g.step("drink")
-    assert g.hero.hp > 1
-    assert g.hero.potions == 0
-    let out = g.step("drink")
-    assert out.contains("empty")
+test "the nave seal needs all four sigil-stones" {
+    let g = started(3, "")
+    g.room = NAVE
+    clear_room(mut g)
+    g.sigils = 3
+    let out = g.step("down")
+    assert out.contains("will not move")
+    g.sigils = 4
+    let out2 = g.step("d")
+    assert out2.contains("grinds aside")
+    assert g.room == UNDERCROFT
+}
+
+test "taking a sigil-stone counts it once" {
+    let g = started(4, "")
+    g.room = TIDE
+    clear_room(mut g)
+    let potions = g.potions
+    let _ = g.step("take")
+    assert g.sigils == 1
+    assert g.potions == potions + 2
+    let again = g.step("take")
+    assert again.contains("nothing here worth taking")
+}
+
+test "a hero at 0 HP is down, at -10 slain, and the game ends only when all fall" {
+    let g = started(13, "")
+    g.hurt(3, g.heroes[3].hp)
+    assert !g.heroes[3].able() && !g.heroes[3].dead
+    assert g.phase == .Playing
+    g.hurt(2, g.heroes[2].hp + 10)
+    assert g.heroes[2].dead
+    g.hurt(1, 1000)
+    assert g.phase == .Playing
+    g.hurt(0, 1000)
+    assert g.phase == .Dead
+}
+
+test "a downed hero comes round after the fight" {
+    let g = started(15, "")
+    let _ = g.step("n")
+    g.hurt(3, g.heroes[3].hp)
+    clear_room(mut g)
+    let _ = g.step("defend")
+    assert !g.fighting
+    assert g.heroes[3].hp == 1
+}
+
+test "the cleric heals outside a fight, even a fallen ally" {
+    let g = started(16, "")
+    g.heroes[3].hp = 0
+    let uses = g.heroes[1].uses
+    let out = g.step("heal corvo")
+    assert out.contains("lays hands on Corvo")
+    assert g.heroes[3].hp > 0
+    assert g.heroes[1].uses == uses - 1
+}
+
+test "powers unlock by level and say so" {
+    let g = started(17, "")
+    let out = g.step("fireball")
+    assert out.contains("Save fireball for a fight")
+    g.heroes[3].xp = 200
+    let _ = g.step("l")
+    g.check_level(3)
+    assert g.heroes[3].level == 3
+    assert g.heroes[3].has("fireball") && g.heroes[3].has("arcane ward")
+}
+
+test "leveling up announces the new perk" {
+    let g = started(9, "")
+    g.heroes[0].xp = 60
+    let before = g.heroes[0].max_hp
+    g.check_level(0)
+    assert g.heroes[0].level == 2
+    assert g.heroes[0].max_hp > before
+    assert g.out.contains("New: cleave")
+}
+
+test "fireball hits every foe in the room" {
+    let g = started(18, "")
+    g.room = YARD
+    g.heroes[3].level = 6
+    g.heroes[3].uses = 9
+    assert g.power(3, "fireball", "")
+    let burned: u64 = 0
+    for f in 0..g.foes.len() {
+        if g.foes[f].room == YARD && g.foes[f].hp < g.foes[f].max_hp { burned += 1 }
+    }
+    assert burned == 4
+}
+
+test "turn only works when undead are present" {
+    let g = started(19, "")
+    g.heroes[1].level = 4
+    g.heroes[1].uses = 6
+    g.room = YARD
+    assert !g.power(1, "turn", "")
+    g.room = TIDE
+    assert g.power(1, "turn", "")
+    assert g.heroes[1].uses == 5
+}
+
+test "revive brings back a slain hero; the chapel raises one for gold" {
+    let g = started(20, "")
+    g.heroes[2].dead = true
+    g.heroes[2].hp = -12
+    g.heroes[1].level = 5
+    g.heroes[1].uses = 7
+    let _ = g.step("revive wren")
+    assert g.heroes[2].able()
+    g.heroes[2].dead = true
+    let _ = g.step("w")
+    g.gold = 60
+    let _ = g.step("raise wren")
+    assert !g.heroes[2].dead && g.gold == 10
+}
+
+test "rogue trap sense can disarm the ember trap" {
+    let disarmed: u64 = 0
+    for seed in 1..30u64 {
+        let g = started(seed, "")
+        g.heroes[2].level = 6
+        g.room = NAVE
+        clear_room(mut g)
+        for i in 0..g.foes.len() {
+            if g.foes[i].room == EMBER { g.foes[i].hp = 0 }
+        }
+        let out = g.step("w")
+        if out.contains("disarms it") { disarmed += 1 }
+    }
+    assert disarmed > 0
 }
 
 test "the chapel sells potions for 25 gold" {
-    let g = started(11, "cleric")
-    g.hero.gold = 60
-    let potions = g.hero.potions
+    let g = started(11, "")
+    g.gold = 60
+    let potions = g.potions
     let _ = g.step("w")
     let _ = g.step("buy potion 2")
-    assert g.hero.potions == potions + 2
-    assert g.hero.gold == 10
-    let out = g.step("buy potion")
-    assert out.contains("you have 10")
+    assert g.potions == potions + 2
+    assert g.gold == 10
 }
 
-test "resting in the village restores everything" {
-    let g = started(12, "wizard")
-    g.hero.hp = 1
-    g.hero.uses = 0
+test "resting in the village restores everyone" {
+    let g = started(12, "")
+    for h in 0..4u64 {
+        g.heroes[h].hp = 1
+        g.heroes[h].uses = 0
+    }
     let _ = g.step("rest")
-    assert g.hero.hp == g.hero.max_hp
-    assert g.hero.uses == g.hero.max_uses()
-}
-
-test "a hero at zero hit points dies and the game stops" {
-    let g = started(13, "wizard")
-    g.hurt(1000)
-    assert g.phase == .Dead
-    let out = g.step("look")
-    assert out.contains("tale has ended")
-    let _ = g.step("quit")
-    assert g.is_over()
+    for x in g.heroes {
+        assert x.hp == x.max_hp && x.uses == x.max_uses()
+    }
 }
 
 test "slaying Sereth wins the game" {
-    let g = started(14, "fighter")
-    g.hero.room = UNDERCROFT
+    let g = started(14, "")
+    g.room = UNDERCROFT
     for i in 0..g.foes.len() {
-        if g.foes[i].boss {
-            g.damage_foe(i, 1000)
-        }
+        if g.foes[i].boss { g.damage_foe(i, 1000, .None) }
     }
     assert g.phase == .Won
 }
 
 test "the same seed and commands replay the same game" {
-    let a = started(99, "rogue")
-    let b = started(99, "rogue")
-    for cmd in ["n", "attack", "attack", "attack", "feint", "attack"] {
+    let a = started(99, "")
+    let b = started(99, "")
+    for cmd in ["n", "attack", "feint", "missile", "attack", "fight", "take", "n"] {
         assert a.step(cmd) == b.step(cmd)
     }
 }
@@ -221,13 +311,22 @@ test "the seed flag is read from the arguments" {
     assert seed_from(["fane", "--seed", "x"], 7) == 7
 }
 
-test "a careful player can finish the adventure with every class" {
-    for class in ["fighter", "cleric", "rogue", "wizard"] {
+test "a balanced company usually finishes the adventure" {
+    let wins: u64 = 0
+    for seed in 1..41u64 {
+        if bot_play(seed, "") == .Won { wins += 1 }
+    }
+    dbg("one of each class wins $wins of 40")
+    assert wins >= 20
+}
+
+test "lopsided companies can still win" {
+    for classes in ["f f c c", "f c w w", "f r r c"] {
         let wins: u64 = 0
-        for seed in 1..41u64 {
-            if bot_play(seed, class) == .Won { wins += 1 }
+        for seed in 1..21u64 {
+            if bot_play(seed, classes) == .Won { wins += 1 }
         }
-        dbg("$class wins $wins of 40")
+        dbg("$classes wins $wins of 20")
         assert wins > 0
     }
 }
