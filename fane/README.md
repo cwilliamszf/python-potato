@@ -5,9 +5,10 @@ A party-based text adventure with d20 rules, written in [Blood](https://github.c
 The Cult of the Sundered Crown was broken twelve winters ago. Now smoke rises again from its
 fane in the hills above the Blackmire. You lead a company of four from the village of
 Thornwick. You clear the brigands from the old toll-keep and find the letter that shows the
-way through the marsh. In the fane, you take a sigil-stone from each of the four elemental
-chapels. The four stones open the seal over the undercroft, where Sereth, Voice of the Four
-Thrones, waits with her elemental shards.
+way through the marsh, then cross the Drowned Causeway, where bog-wights rise from the water.
+In the fane, you take a sigil-stone from each of the four elemental chapels. The four stones
+open the seal over the Stair of Ash. Sereth's honor guard holds the stair, and below it, in
+the undercroft, Sereth, Voice of the Four Thrones, waits with her elemental shards.
 
 ## Running it
 
@@ -83,7 +84,8 @@ play the rest of the battle.
   heroes come round with 1 HP after the fight. A slain hero needs a cleric's *revive* or
   Mother Ilse's vigil in the chapel (`raise <name>`, 50 gold per level). The game ends only
   when every hero is down or slain at once.
-- Every surviving hero gets the full XP for each foe killed.
+- Every hero gets the full XP for each foe killed, the slain included. A slain hero's levels
+  wait until they are raised, then go to whichever class you choose.
 - **Saving throws.** Traps and Sereth's elemental lash call for a Reflex save; a success halves
   the damage. Acolytes and the three priests cast *dread*: a Will save, or the hero loses their
   next turn. Drowned thralls and stone-bound brutes follow a hit with a Fortitude save against
@@ -105,7 +107,7 @@ choose which class receives it once the fight is over:
 the same for one hero.
 
 - **Job levels.** Each class keeps its own level, and the character level is their sum. A job
-  tops out at level 6, while a character can reach level 8 (at 1700 and 2200 XP). A hero who
+  tops out at level 6, while a character can reach level 8 (at 1500 and 1850 XP). A hero who
   masters one job therefore puts their last levels into another.
 - **Powers stay.** A hero keeps every power from every job they have trained. A fighter
   3/cleric 2 can surge, guard, heal and bless. A job's level decides which of its powers the
@@ -122,15 +124,27 @@ the same for one hero.
   for the old job back in the pack; gear usable by anyone stays on. `equip best` then hands
   out whatever fits the new jobs.
 
-Taking an early level in a second job delays the first job's level-5 and level-6 powers. With
-the built-in AI, a company whose fighter, rogue and wizard each take two early levels in a
-second job wins about 5 games in 20, against 10 in 20 for the same heroes in one job each.
-Levels 7 and 8 carry no such cost.
+The foes before Sereth are worth 1,680 XP, so every hero reaches level 7 on the Stair of Ash.
+A hero who changes jobs at level 3 can therefore still reach level 5 in the new job, where
+extra attack, revive and haste unlock. With the built-in AI, fighter, cleric, rogue and wizard
+companies won these games out of 20 on one set of seeds:
+
+| Each hero's one class change | Change job and keep training it | One level in the second job |
+|---|---|---|
+| none | 15 | 15 |
+| at level 2 | 13 | 15 |
+| at level 3 | 10 | 15 |
+| at level 4 | 5 | 17 |
+| at levels 2, 3, 4 and 2 | 8 | 15 |
+
+The second jobs were cleric for the fighter and wizard, paladin for the cleric, and fighter for
+the rogue. A change at level 4 still costs the most, because the new job reaches only level 4
+by the boss.
 
 ## Class progression
 
 Each class gains a power or a passive at every job level from 1 to 6. Character levels 2 to 8
-come at 60, 200, 450, 800, 1250, 1700 and 2200 XP. Powers draw on a pool of points that only
+come at 60, 200, 450, 800, 1250, 1500 and 1850 XP. Powers draw on a pool of points that only
 rest refills, and a level-up adds the new points without refilling the pool. Powers marked
 *free* cost nothing. `powers` in the game lists the classes your party has trained, with
 command words and costs.
@@ -196,25 +210,26 @@ bard level to every hero's recovery. The chapel sells healing potions for 25 gol
 
 ## Difficulty
 
-Two dials in `world.blood` scale every foe: `FOE_HP_PERCENT` (currently 200) and `FOE_EDGE`, a
-flat bonus to attack and damage (currently 2). The win rates below come from an automated
+Two dials in `world.blood` scale every foe: `FOE_HP_PERCENT` (currently 185) and `FOE_EDGE`, a
+flat bonus to attack and damage (currently 3). The win rates below come from an automated
 player that builds a `quick` company and fights with the built-in AI. It gives each level to
 the hero's current job, and after mastering that job it trains a cleric (or a wizard, for a
 cleric). It runs `equip best` after looting and never goes back to the village to shop.
 
 | Party | Wins |
 |---|---|
-| barbarian, paladin, ranger, monk | 19 of 20 |
-| two barbarians, cleric, druid | 16 of 20 |
-| two fighters, two clerics | 16 of 20 |
-| fighter, cleric, rogue, wizard | 15 of 20 |
-| bard, druid, paladin, fighter | 15 of 20 |
-| monk, rogue, bard, wizard | 14 of 20 |
-| fighter, two rogues, cleric | 14 of 20 |
-| fighter, cleric, two wizards | 8 of 20 |
+| two barbarians, cleric, druid | 11 of 12 |
+| barbarian, paladin, ranger, monk | 9 of 12 |
+| fighter, two rogues, cleric | 9 of 12 |
+| fighter, cleric, rogue, wizard | 8 of 12 |
+| fighter, cleric, two wizards | 7 of 12 |
+| two fighters, two clerics | 7 of 12 |
+| bard, druid, paladin, fighter | 6 of 12 |
+| monk, rogue, bard, wizard | 6 of 12 |
 
-These figures move by two or three wins between sets of seeds. Two wizards make the
-weakest company: they add little to the front line and draw out the fights.
+Over 40 games, the fighter, cleric, rogue and wizard company won 24.
+
+These figures move by two or three wins between sets of seeds.
 
 ## Tests
 
@@ -222,12 +237,13 @@ weakest company: they add little to the front line and draw out the fights.
 blood test
 ```
 
-80 tests cover:
+82 tests cover:
 - creation: rolling, rerolls, point buy and the standard array, racial bonuses and `quick`;
 - jobs: banking and assigning levels, mixed powers, job changes, mastery, gear that follows
   the current job, and a multiclass company playing the whole route;
 - combat: the initiative loop, downed and slain heroes, every class's powers and when they
   unlock, racial traits, foe saves and status effects;
-- the world: traps, the locked marsh track and nave seal, the chapel, resting and victory;
+- the world: traps, the locked marsh track and nave seal, the chapel, resting, victory, and
+  enough XP on the route for level 7 before Sereth;
 - equipment: the catalog, drops, equipping, swapping and selling;
 - seeded replays and the win rates above.

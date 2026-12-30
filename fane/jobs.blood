@@ -5,7 +5,7 @@ namespace fane
 pub fn Game.remind_levels(mut g: Game) {
     let names: Vec<str> = []
     for x in g.heroes {
-        if x.pending > 0 && !x.dead { names.push(x.name.clone()) }
+        if x.pending > 0 { names.push(x.name.clone()) }
     }
     if names.is_empty() { return }
     g.say("Levels to assign: ${std.text.join(names, ", ")}. Type level <hero> <class>, or level to train each in their current job.")
@@ -28,7 +28,7 @@ pub fn Game.gain_level(mut g: Game, h: u64, c: Class) {
     g.heroes[h].pending -= 1
     let gain = std.num.max(g.rng.die(hit_die(c)) + g.heroes[h].hp_bonus(), 1) + 2
     g.heroes[h].max_hp += gain
-    g.heroes[h].hp += gain
+    if !g.heroes[h].dead { g.heroes[h].hp += gain }
     // A level adds its new power points; only rest refills the rest.
     g.heroes[h].uses += g.heroes[h].max_uses() - old_max
     let x = g.heroes[h].clone()
@@ -47,7 +47,7 @@ pub fn Game.gain_level(mut g: Game, h: u64, c: Class) {
 pub fn Game.level_command(mut g: Game, words: Vec<str>) {
     let waiting: Vec<u64> = []
     for i in 0..g.heroes.len() {
-        if g.heroes[i].pending > 0 && !g.heroes[i].dead { waiting.push(i) }
+        if g.heroes[i].pending > 0 { waiting.push(i) }
     }
     if waiting.is_empty() {
         g.say("No one has a level to assign. (XP to the next level is on the party sheet.)")

@@ -52,7 +52,7 @@ priv fn bot_recover(mut g: Game) {
     // A mastered job: the bot's levels 7 and 8 go to a second job.
     for h in 0..g.heroes.len() {
         let x = g.heroes[h].clone()
-        if x.pending > 0 && !x.dead {
+        if x.pending > 0 {
             let second = if x.class == .Cleric { "wizard" } else { "cleric" }
             let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $second")
             let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $second")
@@ -71,7 +71,7 @@ priv fn bot_recover(mut g: Game) {
 /// Walk the full route from the village to the undercroft. Returns the final phase.
 priv fn bot_play(seed: u64, classes: str) -> Phase {
     let g = started(seed, classes)
-    let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d"]
+    let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d", "d"]
     for step in route {
         if g.phase != .Playing { return g.phase }
         let _ = g.step(step)
@@ -220,7 +220,7 @@ test "the nave seal needs all four sigil-stones" {
     g.sigils = 4
     let out2 = g.step("d")
     assert out2.contains("grinds aside")
-    assert g.room == UNDERCROFT
+    assert g.room == STAIR
 }
 
 test "taking a sigil-stone counts it once" {
@@ -874,7 +874,7 @@ test "multiclass companies can still win" {
 priv fn bot_multiclass(seed: u64) -> Phase {
     let g = started(seed, "")
     let second: Vec<Class> = [Class.Cleric, Class.Cleric, Class.Fighter, Class.Cleric]
-    let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d"]
+    let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d", "d"]
     for step in route {
         if g.phase != .Playing { return g.phase }
         let _ = g.step(step)
@@ -882,12 +882,20 @@ priv fn bot_multiclass(seed: u64) -> Phase {
         if g.phase != .Playing { return g.phase }
         let _ = g.step("take")
         for h in 0..4u64 {
-            while g.heroes[h].pending > 0 && !g.heroes[h].dead {
+            let tries: i64 = 0
+            while g.heroes[h].pending > 0 && tries < 10 {
+                tries += 1
                 let x = g.heroes[h].clone()
                 let next = x.level + 1
-                let pick = class_name(if next == 2 || next == 4 { second[h] } else { x.class })
-                let _ = g.step("level ${std.text.ascii_lower_str(x.name)} $pick")
+                let c = if next == 2 || next == 4 { second[h] } else { x.class }
+                let name = std.text.ascii_lower_str(x.name)
+                let _ = g.step("level $name ${class_name(c)}")
+                if g.heroes[h].pending == x.pending {
+                    // that job is mastered: the level goes to a job that is not
+                    let _ = g.step("level $name ${class_name(if x.class == .Paladin { Class.Fighter } else { Class.Paladin })}")
+                }
             }
+            assert g.heroes[h].pending == 0
         }
         let _ = g.step("equip best")
         bot_recover(mut g)
@@ -906,4 +914,48 @@ test "a mastered job sends the next level elsewhere" {
     let out = g.step("level bran paladin")
     assert out.contains("level 7 fighter 6/paladin 1")
     assert g.heroes[0].has("last stand") && g.heroes[0].has("lay on hands")
+}
+
+test "the route holds enough XP for level 7 before Sereth" {
+    let total: i64 = 0
+    for f in make_foes() {
+        if f.room != UNDERCROFT { total += f.xp }
+    }
+    assert total >= next_level_xp(6)
+    // and level 7 is not reached before the last fight on the stair
+    let before_stair: i64 = 0
+    for f in make_foes() {
+        if f.room != UNDERCROFT && f.room != STAIR { before_stair += f.xp }
+    }
+    assert before_stair < next_level_xp(6)
+}
+
+test "heroes reach level 7 by the boss" {
+    let reached: i64 = 0
+    let runs: i64 = 0
+    for seed in 1..=12u64 {
+        let g = started(seed * 17, "")
+        let route: Vec<str> = ["n", "n", "d", "u", "e", "n", "n", "n", "w", "e", "e", "w", "n", "n", "s", "s", "d"]
+        for step in route {
+            if g.phase == .Playing {
+                let _ = g.step(step)
+                bot_fight(mut g)
+                let _ = g.step("take")
+                let _ = g.step("equip best")
+                bot_recover(mut g)
+            }
+        }
+        if g.phase == .Playing && g.room == STAIR {
+            runs += 1
+            let all = true
+            for x in g.heroes {
+                // the slain have earned it too, and take it up when raised
+                if x.level + x.pending < 7 || (!x.dead && x.level < 7) { all = false }
+            }
+            if all { reached += 1 }
+        }
+    }
+    dbg("level 7 at the stair's foot: $reached of $runs parties")
+    assert runs > 0
+    assert reached == runs
 }

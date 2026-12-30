@@ -87,6 +87,7 @@ pub struct Perk {
 }
 
 /// Character level tops out above any one job, so the last levels must go to a second job.
+/// The route holds enough foes for level 7 before Sereth.
 pub const MAX_LEVEL: i64 = 8
 pub const JOB_MAX: i64 = 6
 /// Extra first-level hit points, so one unlucky blow does not end a hero in the first field.
@@ -481,8 +482,8 @@ pub fn next_level_xp(level: i64) -> i64 {
         3 => 450
         4 => 800
         5 => 1250
-        6 => 1700
-        7 => 2200
+        6 => 1500
+        7 => 1850
         _ => 0
     }
 }

@@ -1084,11 +1084,10 @@ pub fn Game.damage_foe(mut g: Game, t: u64, dmg: i64, by: Option<u64>) {
         g.say("  You find $gold gold on the body.")
     }
     g.drop_from(t)
+    // The slain share the company's XP too, so a hero raised later is not left behind.
     for h in 0..g.heroes.len() {
-        if !g.heroes[h].dead {
-            g.heroes[h].xp += xp
-            g.check_level(h)
-        }
+        g.heroes[h].xp += xp
+        g.check_level(h)
     }
     if g.foes[t].boss {
         g.win()
@@ -1306,7 +1305,7 @@ pub fn Game.rest(mut g: Game) {
     }
     g.say("You make a cold camp and set a watch...")
     // The cult is on alert inside its own walls.
-    let odds: i64 = if r >= GATE { 2 } else { 3 }
+    let odds: i64 = if in_fane(r) { 2 } else { 3 }
     if g.rng.die(odds) == 1 {
         add_patrol(mut g.foes, r)
         g.say("Boots splash in the dark. A cult patrol stumbles onto your camp!")
